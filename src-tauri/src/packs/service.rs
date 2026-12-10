@@ -1,0 +1,812 @@
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+use futures_util::{stream, StreamExt, TryStreamExt};
+use serde_json::{json, Value};
+use tracing::{error, info, warn};
+
+use crate::packs::downloader::{
+    fetch_buffer, set_download_state, try_save_image, ActiveDownloads, DownloadAbortSignal,
+    DownloadError, DownloadStatePatch, PackHttpClient,
+};
+use crate::packs::integrity::{
+    calculate_dir_size_bytes, inspect_pack_integrity_in_dir, verify_pack_integrity_in_dir,
+};
+use crate::packs::registry::check_for_updates;
+use crate::packs::validation::{
+    validate_character_slug, validate_manifest_characters, validate_pack_id_in_dir,
+};
+use crate::packs::{
+    get_character_image_repo_url, get_manifest_url, get_pack_header_url, get_pack_hero_url,
+    get_pack_logo_url, get_registry_url, sha256_hex, AvailableUpdateInfo, PackCharacter,
+    PackDownloadState, PackIntegrityReport, PackManifest, PacksConfig, PacksStorageInfo,
+};
+use crate::replicants::ReplicantStore;
+
+pub const IMAGE_EXTENSIONS: &[&str] = &["webp"];
+const CHARACTER_DOWNLOAD_CONCURRENCY: usize = 6;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackDownloadMode {
+    Install,
+    Update,
+    Repair,
+}
+
+impl PackDownloadMode {
+    fn label(self) -> &'static str {
+        match self {
+            PackDownloadMode::Install => "Download",
+            PackDownloadMode::Update => "Update",
+            PackDownloadMode::Repair => "Repair",
+        }
+    }
+
+    fn verb(self) -> &'static str {
+        match self {
+            PackDownloadMode::Install => "downloading",
+            PackDownloadMode::Update => "updating",
+            PackDownloadMode::Repair => "repairing",
+        }
+    }
+}
+
+pub struct PacksService {
+    pub replicants: Arc<ReplicantStore>,
+    pub packs_dir: PathBuf,
+    pub http_client: PackHttpClient,
+    pub active_downloads: Arc<ActiveDownloads>,
+    pub retry_delay_ms: u64,
+}
+
+impl PacksService {
+    pub fn new(replicants: Arc<ReplicantStore>, packs_dir: PathBuf) -> Self {
+        Self {
+            replicants,
+            packs_dir,
+            http_client: PackHttpClient::new(),
+            active_downloads: Arc::new(ActiveDownloads::new()),
+            retry_delay_ms: 1000,
+        }
+    }
+
+    pub fn with_retry_delay_ms(mut self, retry_delay_ms: u64) -> Self {
+        self.retry_delay_ms = retry_delay_ms;
+        self
+    }
+
+    pub fn packs_config(&self) -> PacksConfig {
+        self.replicants
+            .get_typed::<PacksConfig>("packsConfig")
+            .unwrap_or_default()
+    }
+
+    pub async fn verify_and_check_updates(&self) {
+        let _ = tokio::fs::create_dir_all(&self.packs_dir).await;
+
+        let installed_at_start = self
+            .replicants
+            .get_typed::<Vec<String>>("installedPacks")
+            .unwrap_or_default();
+
+        let mut verified = Vec::with_capacity(installed_at_start.len());
+        for pack_id in &installed_at_start {
+            if verify_pack_integrity_in_dir(&self.packs_dir, pack_id).await {
+                verified.push(pack_id.clone());
+            }
+        }
+
+        if verified.len() != installed_at_start.len() {
+            warn!("Installed packs failed integrity check and were removed");
+            let _ = self.replicants.set_typed("installedPacks", &verified);
+        }
+
+        check_for_updates(&self.replicants, &self.packs_dir).await;
+    }
+
+    pub async fn initialize(&self) {
+        let _ = tokio::fs::create_dir_all(&self.packs_dir).await;
+
+        let registry_url = get_registry_url(&self.packs_config());
+        let client = self.http_client.clone();
+        tokio::spawn(async move {
+            match client.get_raw(&registry_url, None).await {
+                Ok((status, _)) if status.is_success() => {
+                    info!("Pack registry reachable");
+                }
+                Ok((status, _)) => {
+                    warn!("Pack registry returned HTTP {}", status.as_u16());
+                }
+                Err(err) => {
+                    warn!("Pack registry unreachable: {}", err);
+                }
+            }
+        });
+
+        self.verify_and_check_updates().await;
+    }
+
+    pub async fn perform_pack_download(
+        &self,
+        pack_id: &str,
+        is_update: bool,
+    ) -> Result<Value, String> {
+        let mode = if is_update {
+            PackDownloadMode::Update
+        } else {
+            PackDownloadMode::Install
+        };
+        self.perform_pack_download_with_mode(pack_id, mode).await
+    }
+
+    pub async fn perform_pack_repair(&self, pack_id: &str) -> Result<Value, String> {
+        self.perform_pack_download_with_mode(pack_id, PackDownloadMode::Repair)
+            .await
+    }
+
+    pub async fn perform_pack_download_with_mode(
+        &self,
+        pack_id: &str,
+        mode: PackDownloadMode,
+    ) -> Result<Value, String> {
+        let Some(signal) = self.active_downloads.try_start(pack_id) else {
+            return Err(format!("Pack '{}' is already downloading", pack_id));
+        };
+
+        set_download_state(
+            &self.replicants,
+            pack_id,
+            DownloadStatePatch {
+                status: Some("fetching-manifest".to_string()),
+                progress: Some(0),
+                error: Some(None),
+            },
+        );
+
+        let staging_root = self.packs_dir.join(".staging");
+        let staging_dir = staging_root.join(pack_id);
+        let backup_dir = staging_root.join(format!("{}.bak", pack_id));
+
+        let result = self
+            .run_pack_download_steps(pack_id, mode, &staging_dir, &backup_dir, &signal)
+            .await;
+        self.active_downloads.remove(pack_id);
+
+        match result {
+            Ok(payload) => Ok(payload),
+            Err(err) => {
+                // wipe temp staging files on error, but leave any installed pack alone
+                if tokio::fs::try_exists(&staging_dir).await.unwrap_or(false) {
+                    if let Err(rm_err) = tokio::fs::remove_dir_all(&staging_dir).await {
+                        error!(
+                            "Failed to clean up staging directory for '{}': {}",
+                            pack_id, rm_err
+                        );
+                    }
+                }
+                if tokio::fs::try_exists(&backup_dir).await.unwrap_or(false)
+                    && tokio::fs::try_exists(self.packs_dir.join(pack_id))
+                        .await
+                        .unwrap_or(false)
+                {
+                    let _ = tokio::fs::remove_dir_all(&backup_dir).await;
+                }
+
+                if err.is_aborted() || signal.is_aborted() {
+                    let action_str = mode.label();
+                    info!("{} cancelled for '{}'", action_str, pack_id);
+
+                    set_download_state(
+                        &self.replicants,
+                        pack_id,
+                        DownloadStatePatch {
+                            status: Some("idle".to_string()),
+                            progress: Some(0),
+                            error: Some(None),
+                        },
+                    );
+
+                    Err(format!("{} cancelled", action_str))
+                } else {
+                    let message = err.to_string();
+                    error!("Failed {} '{}': {}", mode.verb(), pack_id, message);
+                    set_download_state(
+                        &self.replicants,
+                        pack_id,
+                        DownloadStatePatch {
+                            status: Some("error".to_string()),
+                            progress: None,
+                            error: Some(Some(message.clone())),
+                        },
+                    );
+                    Err(message)
+                }
+            }
+        }
+    }
+
+    async fn run_pack_download_steps(
+        &self,
+        pack_id: &str,
+        mode: PackDownloadMode,
+        staging_dir: &Path,
+        backup_dir: &Path,
+        signal: &DownloadAbortSignal,
+    ) -> Result<Value, DownloadError> {
+        let config = self.packs_config();
+        let manifest_url = get_manifest_url(&config, pack_id);
+
+        let (status, manifest_bytes) = self
+            .http_client
+            .get_raw(&manifest_url, Some(signal))
+            .await?;
+        if !status.is_success() {
+            return Err(DownloadError::Http {
+                status: status.as_u16(),
+                message: format!("Cannot fetch manifest: HTTP {}", status.as_u16()),
+            });
+        }
+
+        let manifest: PackManifest = serde_json::from_slice(&manifest_bytes)
+            .map_err(|e| DownloadError::Validation(format!("Invalid manifest JSON: {}", e)))?;
+        validate_manifest_characters(&manifest).map_err(DownloadError::Validation)?;
+
+        if signal.is_aborted() {
+            return Err(DownloadError::Aborted);
+        }
+
+        let pack_dir = self.packs_dir.join(pack_id);
+        let existing_chars_dir = pack_dir.join("characters");
+        let staging_chars_dir = staging_dir.join("characters");
+
+        if tokio::fs::try_exists(staging_dir).await.unwrap_or(false) {
+            let _ = tokio::fs::remove_dir_all(staging_dir).await;
+        }
+        if tokio::fs::try_exists(backup_dir).await.unwrap_or(false) {
+            let _ = tokio::fs::remove_dir_all(backup_dir).await;
+        }
+
+        tokio::fs::create_dir_all(&staging_chars_dir)
+            .await
+            .map_err(|e| DownloadError::Io(e.to_string()))?;
+
+        let serialized_manifest = serde_json::to_string_pretty(&manifest)
+            .map_err(|e| DownloadError::Validation(e.to_string()))?;
+        tokio::fs::write(staging_dir.join("manifest.json"), serialized_manifest)
+            .await
+            .map_err(|e| DownloadError::Io(e.to_string()))?;
+
+        set_download_state(
+            &self.replicants,
+            pack_id,
+            DownloadStatePatch {
+                status: Some("downloading".to_string()),
+                progress: Some(2),
+                error: None,
+            },
+        );
+
+        let logo_url = get_pack_logo_url(&config, pack_id);
+        let hero_url = get_pack_hero_url(&config, pack_id);
+        let header_url = get_pack_header_url(&config, pack_id);
+        let logo_path = staging_dir.join("logo.webp");
+        let hero_path = staging_dir.join("hero.webp");
+        let header_path = staging_dir.join("header.webp");
+        let logo_msg = format!("Logo missing for '{}'; skipping", pack_id);
+        let hero_msg = format!("Hero image missing for '{}'; skipping", pack_id);
+        let header_msg = format!("Header image missing for '{}'; skipping", pack_id);
+
+        tokio::try_join!(
+            self.download_optional_pack_asset(&logo_url, &logo_path, signal, &logo_msg),
+            self.download_optional_pack_asset(&hero_url, &hero_path, signal, &hero_msg),
+            self.download_optional_pack_asset(&header_url, &header_path, signal, &header_msg),
+        )?;
+
+        let can_reuse_existing = mode != PackDownloadMode::Install
+            && tokio::fs::try_exists(&existing_chars_dir)
+                .await
+                .unwrap_or(false);
+        let total = manifest.characters.len();
+        let completed = AtomicUsize::new(0);
+        let config_ref = &config;
+        let existing_chars_ref = &existing_chars_dir;
+        let staging_chars_ref = &staging_chars_dir;
+        let completed_ref = &completed;
+
+        let characters = &manifest.characters;
+        stream::iter(0..characters.len())
+            .map(|idx| async move {
+                let character = &characters[idx];
+                if signal.is_aborted() {
+                    return Err(DownloadError::Aborted);
+                }
+
+                let reused = if can_reuse_existing {
+                    try_reuse_existing_character(existing_chars_ref, staging_chars_ref, character)
+                        .await
+                } else {
+                    false
+                };
+
+                if !reused {
+                    let saved = try_save_image(
+                        &self.http_client,
+                        staging_chars_ref,
+                        &character.slug,
+                        IMAGE_EXTENSIONS,
+                        |ext, suffix| {
+                            get_character_image_repo_url(
+                                config_ref,
+                                pack_id,
+                                &character.slug,
+                                ext,
+                                suffix,
+                            )
+                        },
+                        Some(signal),
+                        (character.size_bytes > 0).then_some(character.size_bytes),
+                        character.sha256.as_deref(),
+                        character.thumb_sha256.as_deref(),
+                        self.retry_delay_ms,
+                    )
+                    .await?;
+
+                    if !saved {
+                        warn!(
+                            "Character image missing for '{}/{}'; using placeholder",
+                            pack_id, character.slug
+                        );
+                    }
+                }
+
+                let done = completed_ref.fetch_add(1, Ordering::Relaxed) + 1;
+                let progress = if total > 0 {
+                    5 + ((done as f64 / total as f64) * 93.0).round() as u8
+                } else {
+                    98
+                };
+                set_download_state(
+                    &self.replicants,
+                    pack_id,
+                    DownloadStatePatch {
+                        status: None,
+                        progress: Some(progress),
+                        error: None,
+                    },
+                );
+
+                Ok::<(), DownloadError>(())
+            })
+            .buffer_unordered(CHARACTER_DOWNLOAD_CONCURRENCY)
+            .try_for_each(|()| async { Ok(()) })
+            .await?;
+
+        if signal.is_aborted() {
+            return Err(DownloadError::Aborted);
+        }
+
+        swap_staging_into_pack_dir(staging_dir, &pack_dir, backup_dir).await?;
+
+        let _ = self.replicants.mutate("installedPacks", |val| {
+            let mut current =
+                serde_json::from_value::<Vec<String>>(val.clone()).unwrap_or_default();
+            if !current.iter().any(|id| id == pack_id) {
+                current.push(pack_id.to_string());
+                if let Ok(next) = serde_json::to_value(&current) {
+                    *val = next;
+                }
+            }
+        });
+
+        if mode != PackDownloadMode::Install {
+            let _ = self.replicants.mutate("availableUpdates", |val| {
+                let mut updates =
+                    serde_json::from_value::<BTreeMap<String, AvailableUpdateInfo>>(val.clone())
+                        .unwrap_or_default();
+                if updates.remove(pack_id).is_some() {
+                    if let Ok(next) = serde_json::to_value(&updates) {
+                        *val = next;
+                    }
+                }
+            });
+            info!(
+                "{} completed for '{}' (v{})",
+                mode.label(),
+                pack_id,
+                manifest.game_version
+            );
+        }
+
+        set_download_state(
+            &self.replicants,
+            pack_id,
+            DownloadStatePatch {
+                status: Some("done".to_string()),
+                progress: Some(100),
+                error: None,
+            },
+        );
+
+        if mode != PackDownloadMode::Install {
+            Ok(json!({
+                "packId": pack_id,
+                "version": manifest.game_version
+            }))
+        } else {
+            Ok(json!({
+                "packId": pack_id,
+                "characterCount": manifest.characters.len()
+            }))
+        }
+    }
+
+    pub async fn verify_pack(&self, pack_id: &str) -> PackIntegrityReport {
+        inspect_pack_integrity_in_dir(&self.packs_dir, pack_id).await
+    }
+
+    pub async fn verify_all_packs(&self) -> BTreeMap<String, PackIntegrityReport> {
+        let installed = self
+            .replicants
+            .get_typed::<Vec<String>>("installedPacks")
+            .unwrap_or_default();
+        let mut reports = BTreeMap::new();
+        for pack_id in installed {
+            if validate_pack_id_in_dir(&pack_id, &self.packs_dir) {
+                let report = inspect_pack_integrity_in_dir(&self.packs_dir, &pack_id).await;
+                reports.insert(pack_id, report);
+            }
+        }
+        reports
+    }
+
+    pub async fn get_storage_info(&self) -> PacksStorageInfo {
+        let installed = self
+            .replicants
+            .get_typed::<Vec<String>>("installedPacks")
+            .unwrap_or_default();
+        let mut packs = BTreeMap::new();
+        let mut total_bytes: u64 = 0;
+
+        for pack_id in installed {
+            if !validate_pack_id_in_dir(&pack_id, &self.packs_dir) {
+                continue;
+            }
+            let size = calculate_dir_size_bytes(&self.packs_dir.join(&pack_id)).await;
+            total_bytes = total_bytes.saturating_add(size);
+            packs.insert(pack_id, size);
+        }
+
+        PacksStorageInfo {
+            packs_dir: self.packs_dir.to_string_lossy().to_string(),
+            total_bytes,
+            packs,
+        }
+    }
+
+    async fn download_optional_pack_asset(
+        &self,
+        url: &str,
+        dest_path: &Path,
+        signal: &DownloadAbortSignal,
+        missing_warn: &str,
+    ) -> Result<(), DownloadError> {
+        match fetch_buffer(&self.http_client, url, Some(signal), 3, self.retry_delay_ms).await {
+            Ok(bytes) => {
+                if signal.is_aborted() {
+                    return Err(DownloadError::Aborted);
+                }
+                tokio::fs::write(dest_path, bytes)
+                    .await
+                    .map_err(|e| DownloadError::Io(e.to_string()))?;
+                Ok(())
+            }
+            Err(DownloadError::Aborted) => Err(DownloadError::Aborted),
+            Err(_) => {
+                if signal.is_aborted() {
+                    return Err(DownloadError::Aborted);
+                }
+                warn!("{}", missing_warn);
+                Ok(())
+            }
+        }
+    }
+
+    pub async fn perform_pack_uninstall(&self, pack_id: &str) -> Result<(), String> {
+        self.active_downloads.abort(pack_id);
+
+        let pack_dir = self.packs_dir.join(pack_id);
+        if tokio::fs::try_exists(&pack_dir).await.unwrap_or(false) {
+            tokio::fs::remove_dir_all(&pack_dir)
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+
+        let _ = self.replicants.mutate("installedPacks", |val| {
+            let current_installed =
+                serde_json::from_value::<Vec<String>>(val.clone()).unwrap_or_default();
+            let next_installed: Vec<String> = current_installed
+                .into_iter()
+                .filter(|id| id != pack_id)
+                .collect();
+            if let Ok(next) = serde_json::to_value(&next_installed) {
+                *val = next;
+            }
+        });
+
+        let _ = self.replicants.mutate("downloadStates", |val| {
+            let mut states =
+                serde_json::from_value::<BTreeMap<String, PackDownloadState>>(val.clone())
+                    .unwrap_or_default();
+            if states.remove(pack_id).is_some() {
+                if let Ok(next) = serde_json::to_value(&states) {
+                    *val = next;
+                }
+            }
+        });
+
+        let _ = self.replicants.mutate("availableUpdates", |val| {
+            let mut updates =
+                serde_json::from_value::<BTreeMap<String, AvailableUpdateInfo>>(val.clone())
+                    .unwrap_or_default();
+            if updates.remove(pack_id).is_some() {
+                if let Ok(next) = serde_json::to_value(&updates) {
+                    *val = next;
+                }
+            }
+        });
+
+        Ok(())
+    }
+
+    pub fn perform_cancel_pack_download(&self, pack_id: &str) -> bool {
+        self.active_downloads.abort(pack_id)
+    }
+}
+
+async fn try_reuse_existing_character(
+    existing_chars_dir: &Path,
+    staging_chars_dir: &Path,
+    character: &PackCharacter,
+) -> bool {
+    if !validate_character_slug(&character.slug) {
+        return false;
+    }
+    let Some(ref expected_sha) = character.sha256 else {
+        return false;
+    };
+    if expected_sha.is_empty() {
+        return false;
+    }
+
+    let src_main = existing_chars_dir.join(format!("{}.webp", character.slug));
+    let Ok(main_bytes) = tokio::fs::read(&src_main).await else {
+        return false;
+    };
+    if !sha256_hex(&main_bytes).eq_ignore_ascii_case(expected_sha) {
+        return false;
+    }
+
+    let src_thumb = existing_chars_dir.join(format!("{}-thumb.webp", character.slug));
+    let thumb_bytes = tokio::fs::read(&src_thumb).await.ok();
+
+    if let Some(ref expected_thumb_sha) = character.thumb_sha256 {
+        if !expected_thumb_sha.is_empty() {
+            let Some(ref tb) = thumb_bytes else {
+                return false;
+            };
+            if !sha256_hex(tb).eq_ignore_ascii_case(expected_thumb_sha) {
+                return false;
+            }
+        }
+    }
+
+    if character.size_bytes > 0 {
+        let total_size =
+            main_bytes.len() as u64 + thumb_bytes.as_ref().map(|b| b.len() as u64).unwrap_or(0);
+        if total_size != character.size_bytes {
+            return false;
+        }
+    }
+
+    let dst_main = staging_chars_dir.join(format!("{}.webp", character.slug));
+    if tokio::fs::write(&dst_main, &main_bytes).await.is_err() {
+        return false;
+    }
+
+    if let Some(ref tb) = thumb_bytes {
+        let dst_thumb = staging_chars_dir.join(format!("{}-thumb.webp", character.slug));
+        if tokio::fs::write(&dst_thumb, tb).await.is_err() {
+            return false;
+        }
+    }
+
+    true
+}
+
+async fn swap_staging_into_pack_dir(
+    staging_dir: &Path,
+    pack_dir: &Path,
+    backup_dir: &Path,
+) -> Result<(), DownloadError> {
+    if tokio::fs::try_exists(backup_dir).await.unwrap_or(false) {
+        let _ = tokio::fs::remove_dir_all(backup_dir).await;
+    }
+
+    // move the current pack aside first so we can roll back if the rename fails
+    let had_existing = tokio::fs::try_exists(pack_dir).await.unwrap_or(false);
+    if had_existing {
+        tokio::fs::rename(pack_dir, backup_dir).await.map_err(|e| {
+            DownloadError::Io(format!("Failed to stage existing pack backup: {}", e))
+        })?;
+    }
+
+    if let Err(err) = tokio::fs::rename(staging_dir, pack_dir).await {
+        if had_existing && tokio::fs::try_exists(backup_dir).await.unwrap_or(false) {
+            let _ = tokio::fs::rename(backup_dir, pack_dir).await;
+        }
+        return Err(DownloadError::Io(format!(
+            "Failed to finalize staged pack directory: {}",
+            err
+        )));
+    }
+
+    if tokio::fs::try_exists(backup_dir).await.unwrap_or(false) {
+        let _ = tokio::fs::remove_dir_all(backup_dir).await;
+    }
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::BundleConfig;
+    use crate::packs::PackPalette;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn create_temp_dir(test_name: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "scoreko-packs-service-test-{}-{}-{}",
+            test_name,
+            std::process::id(),
+            nanos
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[tokio::test]
+    async fn atomic_swap_replaces_existing_and_cleans_backup() {
+        let root = create_temp_dir("atomic-swap");
+        let pack_dir = root.join("sf6");
+        let staging_dir = root.join(".staging").join("sf6");
+        let backup_dir = root.join(".staging").join("sf6.bak");
+
+        std::fs::create_dir_all(&pack_dir).unwrap();
+        std::fs::write(pack_dir.join("version.txt"), b"v1").unwrap();
+
+        std::fs::create_dir_all(&staging_dir).unwrap();
+        std::fs::write(staging_dir.join("version.txt"), b"v2").unwrap();
+
+        swap_staging_into_pack_dir(&staging_dir, &pack_dir, &backup_dir)
+            .await
+            .unwrap();
+
+        assert_eq!(std::fs::read(pack_dir.join("version.txt")).unwrap(), b"v2");
+        assert!(!staging_dir.exists());
+        assert!(!backup_dir.exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn failed_update_preserves_existing_installed_pack_and_replicant() {
+        let root = create_temp_dir("preserve-on-error");
+        let replicants = Arc::new(
+            ReplicantStore::new(root.join("replicants"), &BundleConfig::default()).unwrap(),
+        );
+        let packs_dir = root.join("packs");
+        let sf6_dir = packs_dir.join("sf6");
+        std::fs::create_dir_all(sf6_dir.join("characters")).unwrap();
+        std::fs::write(sf6_dir.join("manifest.json"), b"{\"keep\":true}").unwrap();
+        std::fs::write(sf6_dir.join("characters").join("ryu.webp"), b"ryu-old").unwrap();
+
+        replicants
+            .set_typed("installedPacks", &vec!["sf6".to_string()])
+            .unwrap();
+        // unreachable port so the fetch fails right away
+        replicants
+            .set_typed(
+                "packsConfig",
+                &PacksConfig {
+                    base_url: "http://127.0.0.1:1".to_string(),
+                    owner: "owner".to_string(),
+                    repo: "repo".to_string(),
+                    branch: "main".to_string(),
+                },
+            )
+            .unwrap();
+
+        let service =
+            PacksService::new(replicants.clone(), packs_dir.clone()).with_retry_delay_ms(0);
+        let res = service.perform_pack_download("sf6", true).await;
+        assert!(res.is_err());
+
+        assert_eq!(
+            std::fs::read(sf6_dir.join("characters").join("ryu.webp")).unwrap(),
+            b"ryu-old"
+        );
+        let installed = replicants
+            .get_typed::<Vec<String>>("installedPacks")
+            .unwrap_or_default();
+        assert_eq!(installed, vec!["sf6".to_string()]);
+        assert!(!packs_dir.join(".staging").join("sf6").exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn get_storage_info_and_reuse_existing_character_work_accurately() {
+        let root = create_temp_dir("storage-and-reuse");
+        let replicants = Arc::new(
+            ReplicantStore::new(root.join("replicants"), &BundleConfig::default()).unwrap(),
+        );
+        let packs_dir = root.join("packs");
+        let existing_chars = packs_dir.join("sf6").join("characters");
+        let staging_chars = packs_dir.join(".staging").join("sf6").join("characters");
+        std::fs::create_dir_all(&existing_chars).unwrap();
+        std::fs::create_dir_all(&staging_chars).unwrap();
+
+        let ryu_bytes = b"ryu-main-bytes";
+        let ryu_thumb = b"ryu-thumb-bytes";
+        std::fs::write(existing_chars.join("ryu.webp"), ryu_bytes).unwrap();
+        std::fs::write(existing_chars.join("ryu-thumb.webp"), ryu_thumb).unwrap();
+
+        let character = PackCharacter {
+            name: "Ryu".to_string(),
+            slug: "ryu".to_string(),
+            dlc: Some(false),
+            size_bytes: (ryu_bytes.len() + ryu_thumb.len()) as u64,
+            sha256: Some(sha256_hex(ryu_bytes)),
+            thumb_sha256: Some(sha256_hex(ryu_thumb)),
+        };
+
+        assert!(try_reuse_existing_character(&existing_chars, &staging_chars, &character).await);
+        assert_eq!(
+            std::fs::read(staging_chars.join("ryu.webp")).unwrap(),
+            ryu_bytes
+        );
+
+        let manifest = PackManifest {
+            id: "sf6".to_string(),
+            name: "Street Fighter 6".to_string(),
+            game_version: "1.0.0".to_string(),
+            palette: PackPalette {
+                start: "#000".to_string(),
+                end: "#fff".to_string(),
+            },
+            default_pair: None,
+            characters: vec![character],
+        };
+        let manifest_json = serde_json::to_string(&manifest).unwrap();
+        std::fs::write(packs_dir.join("sf6").join("manifest.json"), &manifest_json).unwrap();
+
+        replicants
+            .set_typed("installedPacks", &vec!["sf6".to_string()])
+            .unwrap();
+
+        let service = PacksService::new(replicants, packs_dir.clone());
+        let storage = service.get_storage_info().await;
+        let expected_size = (ryu_bytes.len() + ryu_thumb.len() + manifest_json.len()) as u64;
+        assert_eq!(storage.total_bytes, expected_size);
+        assert_eq!(storage.packs.get("sf6"), Some(&expected_size));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

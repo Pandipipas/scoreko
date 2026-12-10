@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:;"
+    />
+    <link rel="icon" type="image/png" href="/static/icons/icon.png" />
+    <title>Scoreko - What's New</title>
+    <link rel="stylesheet" href="updater-shared.css" />
+    <style>
+      .window-content {
+        padding: 14px 18px 12px;
+        animation: updater-fade-in 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+      }
+
+      .meta-header {
+        margin-bottom: 10px;
+      }
+
+      .changelog-card {
+        padding: 14px 16px;
+        font-size: 0.85rem;
+        line-height: 1.55;
+      }
+      .changelog-card h1,
+      .changelog-card h2,
+      .changelog-card h3,
+      .changelog-card h4 {
+        margin: 12px 0 6px 0;
+        color: #fff;
+        font-weight: 600;
+        line-height: 1.3;
+      }
+      .changelog-card h1 {
+        font-size: 1.05rem;
+        color: var(--primary);
+      }
+      .changelog-card h2 {
+        font-size: 0.95rem;
+      }
+      .changelog-card h3 {
+        font-size: 0.875rem;
+      }
+      .changelog-card h4 {
+        font-size: 0.825rem;
+      }
+      .changelog-card h1:first-child,
+      .changelog-card h2:first-child,
+      .changelog-card h3:first-child,
+      .changelog-card h4:first-child {
+        margin-top: 0;
+      }
+      .changelog-card p {
+        margin: 6px 0;
+        color: var(--text-base);
+      }
+      .changelog-card p:first-child {
+        margin-top: 0;
+      }
+      .changelog-card p:last-child {
+        margin-bottom: 0;
+      }
+      .changelog-card ul,
+      .changelog-card ol {
+        margin: 6px 0 8px 0;
+        padding-left: 20px;
+      }
+      .changelog-card li {
+        margin-bottom: 4px;
+        color: var(--text-base);
+      }
+      .changelog-card a {
+        color: var(--primary);
+        text-decoration: none;
+        transition: opacity 0.15s ease;
+      }
+      .changelog-card a:hover {
+        opacity: 0.85;
+        text-decoration: underline;
+      }
+      .changelog-card pre {
+        background: rgba(0, 0, 0, 0.28);
+        border: 1px solid var(--border-subtle);
+        border-radius: 6px;
+        padding: 10px 12px;
+        overflow-x: auto;
+        font-family: var(--font-mono);
+        font-size: 0.785rem;
+        margin: 8px 0;
+      }
+      .changelog-card pre code {
+        background: none;
+        border: none;
+        padding: 0;
+        color: var(--text-base);
+      }
+      .changelog-card blockquote {
+        border-left: 3px solid var(--primary);
+        margin: 8px 0;
+        padding: 2px 0 2px 12px;
+        color: var(--text-muted);
+      }
+      .changelog-card hr {
+        border: none;
+        border-top: 1px solid var(--border-subtle);
+        margin: 14px 0;
+      }
+      .loading-text {
+        color: var(--text-muted);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="window-container">
+      <div class="window-header">
+        <div class="brand-group">
+          <img src="icons/icon.png" class="logo" alt="Scoreko Logo" />
+          <div class="brand-text">
+            <span class="brand-title">Scoreko</span>
+            <span class="brand-sub">What's New</span>
+          </div>
+        </div>
+        <div class="version-tags">
+          <span class="pill pill-positive" id="pill-version" style="display: none"></span>
+        </div>
+      </div>
+
+      <div class="window-content">
+        <div class="meta-header">
+          <div class="title" id="changelog-title">Scoreko Updated</div>
+          <div class="description" id="changelog-desc">
+            Summary of changes and improvements included in this release.
+          </div>
+        </div>
+        <div class="changelog-card" id="changelogContent">
+          <p class="loading-text">Loading release notes...</p>
+        </div>
+      </div>
+
+      <div class="window-footer">
+        <span class="footer-hint">You can view past releases anytime in About.</span>
+        <button class="btn-primary" id="closeBtn">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.4"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <polyline points="20 6 9 17 4 12"></polyline>
+          </svg>
+          Close
+        </button>
+      </div>
+    </div>
+
+    <script src="lib/purify.min.js"></script>
+    <script src="lib/markdown.js"></script>
+    <script src="lib/changelog.js"></script>
+  </body>
+</html>

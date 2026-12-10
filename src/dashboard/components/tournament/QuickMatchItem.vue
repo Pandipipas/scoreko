@@ -1,0 +1,304 @@
+<script setup lang="ts">
+import { computed } from 'vue';
+import type { BracketSet } from '@/types';
+import { useBracketStore } from '../../stores/bracket';
+import { t } from '../../i18n';
+import { useCoverMatch } from '../../composables/useMatchCoverage';
+import { getBusyTooltipParts, type MatchAvailabilityResult } from '../../util/player-availability';
+import MatchReportMenu from './MatchReportMenu.vue';
+import StationAssignMenu from './StationAssignMenu.vue';
+
+defineOptions({ name: 'QuickMatchItem' });
+
+interface Props {
+  match: BracketSet;
+  streamBadge?: string;
+  stationBadge?: string;
+  isNew?: boolean;
+  availability?: MatchAvailabilityResult;
+}
+
+const props = defineProps<Props>();
+
+const bracketStore = useBracketStore();
+
+const isActiveOnScoreboard = computed(() => bracketStore.activeMatchId === props.match.id);
+
+const busyTooltip = computed(() => {
+  const parts = getBusyTooltipParts(props.availability);
+  return parts ? t('availabilityBusyTooltip', parts) : '';
+});
+
+const matchRef = computed(() => props.match);
+const {
+  reportData,
+  isSubmittingReport,
+  openGridReport,
+  setGridScore,
+  stepGridScore,
+  derivedGridWinnerId,
+  submitGridReport,
+  coverMatch,
+} = useCoverMatch(matchRef);
+</script>
+
+<template>
+  <div
+    class="queue-card"
+    :class="{ 'is-live': isActiveOnScoreboard }"
+    role="button"
+    tabindex="0"
+    @click="coverMatch"
+    @keydown.enter.prevent="coverMatch"
+  >
+    <div class="queue-card__main">
+      <div class="queue-card__meta">
+        <span v-if="isNew" class="status-chip status-chip--new">
+          {{ t('queueAlertNewBadge') }}
+        </span>
+        <span v-if="match.state === 'in_progress'" class="status-chip status-chip--progress">
+          {{ t('bracketStateInProgress') }}
+        </span>
+        <span v-else-if="match.state === 'called'" class="status-chip status-chip--called">
+          {{ t('bracketStateCalled') }}
+        </span>
+        <span v-else-if="availability?.status === 'ready'" class="status-chip status-chip--ready">
+          {{ t('availabilityReady') }}
+        </span>
+        <span v-else-if="availability?.status === 'busy'" class="status-chip status-chip--busy">
+          {{ t('availabilityBusy') }}
+          <QTooltip v-if="busyTooltip" class="glass-tooltip">
+            {{ busyTooltip }}
+          </QTooltip>
+        </span>
+        <span v-if="stationBadge" class="status-chip status-chip--station">
+          {{ stationBadge }}
+        </span>
+        <span v-if="streamBadge" class="status-chip status-chip--stream">
+          {{ streamBadge }}
+        </span>
+        <span class="queue-card__round ellipsis" :title="match.fullRoundText">
+          {{ match.fullRoundText }}
+        </span>
+      </div>
+
+      <div class="queue-card__players ellipsis">
+        <span class="queue-card__gamertag">{{ match.player1?.gamertag || 'TBD' }}</span>
+        <span class="queue-card__vs">{{ t('quickMatchVs') }}</span>
+        <span class="queue-card__gamertag">{{ match.player2?.gamertag || 'TBD' }}</span>
+      </div>
+    </div>
+
+    <div class="queue-card__actions" @click.stop @keydown.enter.stop @keydown.space.stop>
+      <QBtn
+        flat
+        round
+        dense
+        size="xs"
+        color="grey-5"
+        icon="desktop_windows"
+        class="subtle-action-btn"
+      >
+        <QTooltip class="glass-tooltip">
+          {{ t('stationAssignTooltip') }}
+        </QTooltip>
+        <StationAssignMenu
+          :current-station="stationBadge || ''"
+          :presets="bracketStore.stationMenuPresets"
+          @assign="
+            (val) => {
+              void bracketStore.setMatchStation(match.id, val);
+            }
+          "
+        />
+      </QBtn>
+
+      <QBtn
+        flat
+        round
+        dense
+        size="xs"
+        color="grey-4"
+        icon="edit"
+        class="subtle-action-btn"
+        :aria-label="t('bracketEditMatch')"
+      >
+        <QTooltip class="glass-tooltip">
+          {{ t('bracketEditMatch') }}
+        </QTooltip>
+        <MatchReportMenu
+          :match="match"
+          :p1-score="reportData.p1Score"
+          :p2-score="reportData.p2Score"
+          :derived-winner-id="derivedGridWinnerId"
+          :loading="isSubmittingReport"
+          anchor="top right"
+          self="top right"
+          @before-show="openGridReport"
+          @set-score="setGridScore"
+          @step-score="stepGridScore"
+          @submit="submitGridReport"
+        />
+      </QBtn>
+
+      <QBtn
+        flat
+        round
+        dense
+        size="xs"
+        :color="isActiveOnScoreboard ? 'negative' : 'primary'"
+        :icon="isActiveOnScoreboard ? 'close' : 'videocam'"
+        class="queue-card__cover-btn"
+        :class="{ 'is-active': isActiveOnScoreboard }"
+        @click.stop="coverMatch"
+      >
+        <QTooltip class="glass-tooltip">
+          {{ isActiveOnScoreboard ? t('bracketUncover') : t('bracketCover') }}
+        </QTooltip>
+      </QBtn>
+    </div>
+  </div>
+</template>
+
+<style scoped lang="scss">
+.queue-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid transparent;
+  cursor: pointer;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 60px;
+  transition:
+    background-color 0.16s ease,
+    border-color 0.16s ease,
+    transform 0.14s ease;
+
+  &:hover {
+    background: rgba(255, 255, 255, 0.045);
+    border-color: var(--border-medium);
+    border-left-color: rgba(230, 107, 60, 0.55);
+  }
+
+  &.is-live {
+    background: rgba(230, 107, 60, 0.09);
+    border-color: rgba(230, 107, 60, 0.35);
+    border-left-color: var(--q-primary);
+  }
+}
+
+.queue-card__main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.queue-card__meta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.queue-card__round {
+  font-size: 0.68rem;
+  color: var(--text-muted);
+  min-width: 0;
+}
+
+.queue-card__players {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text-base);
+  line-height: 1.25;
+}
+
+.queue-card__vs {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 800;
+  color: var(--q-primary);
+  opacity: 0.85;
+  margin: 0 6px;
+}
+
+.queue-card__actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.queue-card__cover-btn {
+  background: var(--bg-primary-transparent);
+
+  &.is-active {
+    background: rgba(255, 82, 82, 0.14);
+  }
+}
+
+.status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.63rem;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 1px 5px;
+  border-radius: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+
+  &--progress {
+    background: rgba(255, 193, 7, 0.14);
+    color: var(--q-warning);
+    border: 1px solid rgba(255, 193, 7, 0.35);
+  }
+
+  &--called {
+    background: rgba(49, 204, 236, 0.14);
+    color: var(--q-info);
+    border: 1px solid rgba(49, 204, 236, 0.35);
+  }
+
+  &--stream {
+    background: var(--bg-primary-transparent);
+    color: var(--q-primary);
+    border: 1px solid rgba(230, 107, 60, 0.35);
+  }
+
+  &--station {
+    background: var(--bg-subtle);
+    color: var(--text-base);
+    border: 1px solid var(--border-medium);
+  }
+
+  &--new {
+    background: var(--q-primary);
+    color: #fff;
+    border: 1px solid var(--q-primary);
+    font-weight: 700;
+    letter-spacing: 0.04em;
+  }
+
+  &--ready {
+    background: rgba(33, 186, 69, 0.14);
+    color: var(--q-positive);
+    border: 1px solid rgba(33, 186, 69, 0.35);
+  }
+
+  &--busy {
+    background: rgba(255, 193, 7, 0.14);
+    color: var(--q-warning);
+    border: 1px solid rgba(255, 193, 7, 0.35);
+  }
+}
+</style>

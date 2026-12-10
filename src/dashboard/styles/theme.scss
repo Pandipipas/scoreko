@@ -1,0 +1,91 @@
+@use '../quasar-variables.sass' as *;
+@use 'buttons.scss';
+@use 'fields.scss';
+@use 'panel-header.scss';
+@use 'micro-interactions.scss';
+
+:root {
+  --text-base: #{$text-base};
+  --text-muted: #{$text-muted};
+  --border-subtle: #{$border-subtle};
+  --border-medium: #{$border-medium};
+  --bg-subtle: #{$bg-subtle};
+  --bg-primary-transparent: #{$primary-transparent};
+  --glass-bg: #{$glass-bg};
+  --font-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, monospace;
+}
+
+.app-page {
+  padding: 20px 24px 28px 24px;
+}
+
+.app-page__inner {
+  width: 100%;
+  max-width: 1600px;
+  margin: 0 auto;
+}
+
+.app-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+
+  &--mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  &--primary {
+    background: var(--bg-primary-transparent);
+    color: var(--q-primary);
+    border: 1px solid rgba(230, 107, 60, 0.4);
+  }
+
+  &--positive {
+    background: rgba(76, 175, 80, 0.16);
+    color: #81c784;
+    border: 1px solid rgba(76, 175, 80, 0.42);
+  }
+
+  &--warning {
+    background: rgba(255, 193, 7, 0.16);
+    color: #ffd54f;
+    border: 1px solid rgba(255, 193, 7, 0.42);
+  }
+
+  &--negative {
+    background: rgba(255, 82, 82, 0.16);
+    color: #ff8a80;
+    border: 1px solid rgba(255, 82, 82, 0.42);
+  }
+
+  &--neutral {
+    background: var(--bg-subtle);
+    color: var(--text-muted);
+    border: 1px solid var(--border-subtle);
+  }
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+
+  &:hover {
+    background: rgba(255, 255, 255, 0.28);
+  }
+}

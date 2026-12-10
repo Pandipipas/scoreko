@@ -1,0 +1,356 @@
+import { ref, computed, type Ref } from 'vue';
+import type { BracketPlayer, BracketSet, ImportedPlayer, Schemas, StreamQueueSet } from '@/types';
+import { useBracketStore } from '../stores/bracket';
+import { usePlayersStore } from '../stores/players';
+import { useScoreboardStore } from '../stores/scoreboard';
+import { t } from '../i18n';
+import { detectGrandFinalStage } from '../util/match-format';
+import { useNotify } from './useNotify';
+import { CUSTOM_LEFT_PLAYER_ID, CUSTOM_RIGHT_PLAYER_ID } from './usePlayerSide';
+
+export type ReportScoreValue = number | 'DQ' | null;
+
+export interface MatchReportPayload {
+  winnerId: string | null;
+  scoresCsv: string;
+  isDq: boolean;
+}
+
+export function computeMatchReportPayload(
+  match: Pick<BracketSet, 'player1' | 'player2'>,
+  p1Score: ReportScoreValue,
+  p2Score: ReportScoreValue,
+  provider: 'startgg' | 'challonge' | null,
+): MatchReportPayload {
+  let winnerId: string | null = null;
+
+  if (p2Score === 'DQ' && p1Score !== 'DQ') {
+    winnerId = match.player1?.id ?? null;
+  } else if (p1Score === 'DQ' && p2Score !== 'DQ') {
+    winnerId = match.player2?.id ?? null;
+  } else if (typeof p1Score === 'number' && typeof p2Score === 'number') {
+    if (p1Score > p2Score) winnerId = match.player1?.id ?? null;
+    else if (p2Score > p1Score) winnerId = match.player2?.id ?? null;
+  }
+
+  const isDq = p1Score === 'DQ' || p2Score === 'DQ';
+  let scoresCsv = '';
+  if (isDq) {
+    // challonge uses -1 in scores_csv for a DQ; start.gg uses 0-0 + the isDq flag
+    if (provider === 'challonge') {
+      const p1Str = p1Score === 'DQ' ? '-1' : '0';
+      const p2Str = p2Score === 'DQ' ? '-1' : '0';
+      scoresCsv = `${p1Str}-${p2Str}`;
+    } else {
+      scoresCsv = '0-0';
+    }
+  } else if (typeof p1Score === 'number' && typeof p2Score === 'number') {
+    scoresCsv = `${p1Score}-${p2Score}`;
+  }
+
+  return { winnerId, scoresCsv, isDq };
+}
+
+export function detectIsPlayer1OnLeft(
+  match: Pick<BracketSet, 'player1' | 'player2'>,
+  scoreboard: Pick<
+    Schemas.Scoreboard,
+    'leftPlayerId' | 'rightPlayerId' | 'leftNameOverride' | 'rightNameOverride'
+  >,
+  players: Schemas.Players,
+  provider: 'startgg' | 'challonge' | null,
+): boolean {
+  const { leftPlayerId, rightPlayerId, leftNameOverride, rightNameOverride } = scoreboard;
+
+  if (match.player1 && match.player1.id === rightPlayerId) return false;
+  if (match.player2 && match.player2.id === leftPlayerId) return false;
+  if (match.player1 && match.player1.id === leftPlayerId) return true;
+  if (match.player2 && match.player2.id === rightPlayerId) return true;
+
+  const matchesLocalSlot = (bracketPlayer: BracketPlayer | null, localId: string): boolean => {
+    if (!bracketPlayer || !localId) return false;
+    const record = players[localId];
+    if (!record) return false;
+    if (provider === 'startgg' && record.startggId && record.startggId === bracketPlayer.id) {
+      return true;
+    }
+    if (provider === 'challonge' && record.challongeId && record.challongeId === bracketPlayer.id) {
+      return true;
+    }
+    return (
+      Boolean(bracketPlayer.gamertag) &&
+      record.gamertag.trim().toLowerCase() === bracketPlayer.gamertag.trim().toLowerCase()
+    );
+  };
+
+  if (matchesLocalSlot(match.player1, rightPlayerId)) return false;
+  if (matchesLocalSlot(match.player2, leftPlayerId)) return false;
+  if (matchesLocalSlot(match.player1, leftPlayerId)) return true;
+  if (matchesLocalSlot(match.player2, rightPlayerId)) return true;
+
+  const rightName = (rightNameOverride || players[rightPlayerId]?.gamertag || '')
+    .trim()
+    .toLowerCase();
+  const leftName = (leftNameOverride || players[leftPlayerId]?.gamertag || '').trim().toLowerCase();
+  const p1Tag = (match.player1?.gamertag || '').trim().toLowerCase();
+  const p2Tag = (match.player2?.gamertag || '').trim().toLowerCase();
+
+  if (p1Tag && rightName && rightName === p1Tag) return false;
+  if (p2Tag && leftName && leftName === p2Tag) return false;
+
+  return true;
+}
+
+export function streamQueueSetToBracketSet(
+  set: StreamQueueSet,
+  existingMatches: BracketSet[] = [],
+): BracketSet {
+  const existing = existingMatches.find((m) => m.id === set.id);
+  if (existing) {
+    return existing;
+  }
+  return {
+    id: set.id,
+    fullRoundText: set.fullRoundText,
+    round: 0,
+    player1: set.player1,
+    player2: set.player2,
+    state: set.state ?? 'pending',
+    identifier: set.identifier,
+    stationName: set.stationName,
+  };
+}
+
+export function resolveBracketPlayerId(
+  player: Pick<BracketPlayer, 'id' | 'gamertag'> | null | undefined,
+  playersStore: {
+    players: Record<string, unknown>;
+    findExistingPlayer: (
+      imported: Pick<ImportedPlayer, 'startggId' | 'challongeId' | 'gamertag'>,
+    ) => string | null;
+  },
+  provider: 'startgg' | 'challonge' | null,
+): string | null {
+  if (!player) return null;
+  if (player.id && playersStore.players[player.id]) {
+    return player.id;
+  }
+  return playersStore.findExistingPlayer({
+    gamertag: player.gamertag,
+    startggId: provider === 'startgg' ? player.id : undefined,
+    challongeId: provider === 'challonge' ? player.id : undefined,
+  });
+}
+
+export function useMatchCoverage() {
+  const bracketStore = useBracketStore();
+  const playersStore = usePlayersStore();
+  const scoreboardStore = useScoreboardStore();
+  const { notifyInfo, notifySuccess } = useNotify();
+
+  const applyPlayerToSide = (
+    side: 'left' | 'right',
+    player: BracketPlayer | null,
+    newScoreboard: Schemas.Scoreboard,
+  ) => {
+    if (!player) return;
+    const resolvedId = resolveBracketPlayerId(player, playersStore, bracketStore.provider);
+    if (resolvedId) {
+      const existing = playersStore.players[resolvedId];
+      const missingTeam = !existing?.team?.trim() && Boolean(player.team?.trim());
+      const missingPlatformId =
+        (bracketStore.provider === 'startgg' && !existing?.startggId && Boolean(player.id)) ||
+        (bracketStore.provider === 'challonge' && !existing?.challongeId && Boolean(player.id));
+
+      if (missingTeam || missingPlatformId) {
+        playersStore.mergeIncomingPlayer(resolvedId, {
+          id: player.id,
+          gamertag: player.gamertag,
+          name: existing?.name || '',
+          team: player.team ?? '',
+          country: '',
+          twitter: '',
+          startggId: bracketStore.provider === 'startgg' ? player.id : undefined,
+          challongeId: bracketStore.provider === 'challonge' ? player.id : undefined,
+        });
+      }
+    }
+
+    const isLeft = side === 'left';
+    const customId = isLeft ? CUSTOM_LEFT_PLAYER_ID : CUSTOM_RIGHT_PLAYER_ID;
+    const playerId = resolvedId || customId;
+    const nameOverride = resolvedId ? '' : player.gamertag;
+    const teamOverride = resolvedId ? '' : (player.team ?? '');
+
+    if (isLeft) {
+      newScoreboard.leftPlayerId = playerId;
+      newScoreboard.leftNameOverride = nameOverride;
+      newScoreboard.leftTeamOverride = teamOverride;
+      newScoreboard.leftCountryOverride = '';
+      newScoreboard.leftScore = 0;
+    } else {
+      newScoreboard.rightPlayerId = playerId;
+      newScoreboard.rightNameOverride = nameOverride;
+      newScoreboard.rightTeamOverride = teamOverride;
+      newScoreboard.rightCountryOverride = '';
+      newScoreboard.rightScore = 0;
+    }
+  };
+
+  const coverMatchSet = (match: BracketSet) => {
+    if (bracketStore.activeMatchId === match.id) {
+      bracketStore.setActiveMatch(null);
+      notifyInfo(t('bracketMatchUncovered'));
+      return;
+    }
+
+    bracketStore.setActiveMatch(match);
+
+    const newScoreboard = { ...scoreboardStore.scoreboard };
+    applyPlayerToSide('left', match.player1, newScoreboard);
+    applyPlayerToSide('right', match.player2, newScoreboard);
+
+    const { isGrandFinal, isGrandFinalReset } = detectGrandFinalStage(match.fullRoundText);
+    if (isGrandFinal && !isGrandFinalReset) {
+      const matches = bracketStore.matches;
+      const wfMatch = matches.find((m: BracketSet) => m.fullRoundText === 'Winners Final');
+      const lfMatch = matches.find((m: BracketSet) => m.fullRoundText === 'Losers Final');
+
+      let p1Status = '';
+      let p2Status = '';
+
+      if (wfMatch?.winnerId) {
+        if (match.player1?.id === wfMatch.winnerId) p1Status = 'W';
+        else if (match.player2?.id === wfMatch.winnerId) p2Status = 'W';
+      }
+      if (lfMatch?.winnerId) {
+        if (match.player1?.id === lfMatch.winnerId) p1Status = 'L';
+        else if (match.player2?.id === lfMatch.winnerId) p2Status = 'L';
+      }
+
+      if (p1Status === 'W' && !p2Status) p2Status = 'L';
+      else if (p2Status === 'W' && !p1Status) p1Status = 'L';
+      else if (p1Status === 'L' && !p2Status) p2Status = 'W';
+      else if (p2Status === 'L' && !p1Status) p1Status = 'W';
+      else if (!p1Status && !p2Status) {
+        p1Status = 'W';
+        p2Status = 'L';
+      }
+
+      newScoreboard.leftBracketStatus = p1Status;
+      newScoreboard.rightBracketStatus = p2Status;
+    } else {
+      newScoreboard.leftBracketStatus = '';
+      newScoreboard.rightBracketStatus = '';
+    }
+
+    newScoreboard.round = match.fullRoundText;
+    scoreboardStore.setScoreboard(newScoreboard);
+
+    notifySuccess(t('bracketMatchCovered'));
+
+    if (
+      bracketStore.autoMarkInProgress &&
+      (match.state === 'pending' || match.state === 'called') &&
+      match.player1?.id &&
+      match.player2?.id
+    ) {
+      void bracketStore.markMatchInProgress(match.id, { silent: true });
+    }
+  };
+
+  return { coverMatchSet };
+}
+
+export function useCoverMatch(matchRef: Ref<BracketSet>) {
+  const bracketStore = useBracketStore();
+  const { notifyWarning } = useNotify();
+  const { coverMatchSet } = useMatchCoverage();
+
+  const isSubmittingReport = ref(false);
+  const reportData = ref<{
+    p1Score: ReportScoreValue;
+    p2Score: ReportScoreValue;
+  }>({
+    p1Score: null,
+    p2Score: null,
+  });
+
+  const mapScoreForReport = (score: number | string | null | undefined): ReportScoreValue => {
+    if (score === null || score === undefined || score === '') return null;
+    if (score === 'DQ') return 'DQ';
+    const num = typeof score === 'string' ? parseInt(score, 10) : score;
+    if (isNaN(num)) return null;
+    if (num === -1) return 'DQ';
+    return num;
+  };
+
+  const openGridReport = () => {
+    reportData.value = {
+      p1Score: mapScoreForReport(matchRef.value?.player1?.score),
+      p2Score: mapScoreForReport(matchRef.value?.player2?.score),
+    };
+  };
+
+  const setGridScore = (playerIndex: 1 | 2, score: number | 'DQ') => {
+    if (playerIndex === 1) {
+      reportData.value.p1Score = score;
+    } else {
+      reportData.value.p2Score = score;
+    }
+  };
+
+  const stepGridScore = (playerIndex: 1 | 2, delta: -1 | 1) => {
+    const current = playerIndex === 1 ? reportData.value.p1Score : reportData.value.p2Score;
+    const base = typeof current === 'number' ? current : 0;
+    const next = Math.min(99, Math.max(0, base + delta));
+    setGridScore(playerIndex, next);
+  };
+
+  const reportPayload = computed(() =>
+    computeMatchReportPayload(
+      matchRef.value,
+      reportData.value.p1Score,
+      reportData.value.p2Score,
+      bracketStore.provider,
+    ),
+  );
+
+  const derivedGridWinnerId = computed(() => reportPayload.value.winnerId);
+
+  const submitGridReport = async (closeFn: () => void) => {
+    const { winnerId, scoresCsv, isDq } = reportPayload.value;
+    if (!winnerId) {
+      notifyWarning(t('bracketWinnerUndetermined'));
+      return;
+    }
+
+    isSubmittingReport.value = true;
+    try {
+      const ok = await bracketStore.reportMatch(winnerId, scoresCsv, matchRef.value.id, { isDq });
+      if (ok) {
+        if (bracketStore.activeMatchId === matchRef.value.id) {
+          bracketStore.setActiveMatch(null);
+        }
+        closeFn();
+      }
+    } finally {
+      isSubmittingReport.value = false;
+    }
+  };
+
+  const coverMatch = () => {
+    coverMatchSet(matchRef.value);
+  };
+
+  return {
+    reportData,
+    isSubmittingReport,
+    openGridReport,
+    setGridScore,
+    stepGridScore,
+    derivedGridWinnerId,
+    submitGridReport,
+    coverMatch,
+  };
+}

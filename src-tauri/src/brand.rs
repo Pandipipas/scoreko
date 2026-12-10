@@ -1,0 +1,12 @@
+pub const APP_NAME: &str = "Scoreko";
+pub const APP_SLUG: &str = "scoreko";
+pub const APP_IDENTIFIER: &str = "com.scoreko.desktop";
+pub const DEFAULT_GITHUB_OWNER: &str = "Pandipipas";
+pub const DEFAULT_GITHUB_REPO: &str = "scoreko";
+pub const DEFAULT_PACKS_REPO_BASE_URL: &str = "https://gitea.panver.cloud/";
+pub const DEFAULT_PACKS_REPO_OWNER: &str = "Pandipipas";
+pub const DEFAULT_PACKS_REPO_NAME: &str = "scoreko-packs";
+pub const DEFAULT_PACKS_REPO_BRANCH: &str = "main";
+pub const OAUTH_PROXY_BASE_URL: &str = "https://scoreko-oauth-proxy.panver.workers.dev";
+pub const USER_AGENT: &str = concat!("Scoreko-Desktop/", env!("CARGO_PKG_VERSION"));
+pub const UPDATER_USER_AGENT: &str = concat!("Scoreko-Updater/", env!("CARGO_PKG_VERSION"));

@@ -1,0 +1,115 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Scoreko",
+  "mainBinaryName": "Scoreko",
+  "version": "../package.json",
+  "identifier": "com.scoreko.desktop",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "create": false,
+        "title": "Scoreko",
+        "url": "about:blank",
+        "width": 1920,
+        "height": 1080,
+        "minWidth": 1600,
+        "minHeight": 900,
+        "resizable": true,
+        "fullscreen": false,
+        "visible": true,
+        "backgroundColor": "#0f0f0f"
+      },
+      {
+        "label": "update",
+        "title": "Scoreko - Update",
+        "width": 460,
+        "height": 340,
+        "resizable": false,
+        "maximizable": false,
+        "fullscreen": false,
+        "visible": false,
+        "backgroundColor": "#121212"
+      },
+      {
+        "label": "changelog",
+        "title": "Scoreko - What's New",
+        "width": 600,
+        "height": 700,
+        "resizable": true,
+        "visible": false,
+        "backgroundColor": "#121212"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self' data: http://localhost:* http://127.0.0.1:*; script-src 'self' http://localhost:* http://127.0.0.1:*; style-src 'self' 'unsafe-inline' http://localhost:* http://127.0.0.1:*; connect-src 'self' ws://127.0.0.1:* wss://127.0.0.1:* http://localhost:* http://127.0.0.1:* https://api.start.gg https://api.challonge.com https://api.github.com https://scoreko-oauth-proxy.panver.workers.dev https://raw.githubusercontent.com https://gitea.panver.cloud; img-src 'self' https: http://127.0.0.1:* http://localhost:* data: blob:; media-src 'self' https: http://127.0.0.1:* http://localhost:* data: blob:; font-src 'self' https: data:; object-src 'none'; base-uri 'self';"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "createUpdaterArtifacts": true,
+    "targets": ["nsis", "appimage", "deb", "rpm"],
+    "icon": [
+      "../static/icons/256x256.png",
+      "../static/icons/512x512.png",
+      "../static/icons/128x128.png",
+      "../static/icons/64x64.png",
+      "../static/icons/48x48.png",
+      "../static/icons/32x32.png",
+      "../static/icons/24x24.png",
+      "../static/icons/16x16.png",
+      "../static/icons/icon.ico"
+    ],
+    "resources": {
+      "../dist": "dist",
+      "../static": "static",
+      "../.env.example": ".env.example",
+      "../LICENSE": "LICENSE"
+    },
+    "category": "Utility",
+    "shortDescription": "Scoreko fighting game overlay manager and control panel",
+    "longDescription": "Scoreko is a lightweight desktop control panel and overlay server for fighting game tournaments.",
+    "publisher": "Pandipipas",
+    "copyright": "© 2026 Pandipipas. Licensed under GPL-3.0.",
+    "licenseFile": "../LICENSE",
+    "windows": {
+      "nsis": {
+        "installerIcon": "../static/icons/icon.ico",
+        "uninstallerIcon": "../static/icons/icon.ico",
+        "headerImage": "windows/header.bmp",
+        "sidebarImage": "windows/sidebar.bmp",
+        "installMode": "currentUser",
+        "languages": ["English", "Spanish"],
+        "displayLanguageSelector": true,
+        "startMenuFolder": "Scoreko",
+        "installerHooks": "windows/hooks.nsh"
+      }
+    },
+    "linux": {
+      "appimage": {
+        "bundleMediaFramework": false
+      },
+      "deb": {
+        "depends": [],
+        "desktopTemplate": "linux/Scoreko.desktop.hbs"
+      },
+      "rpm": {
+        "depends": [],
+        "desktopTemplate": "linux/Scoreko.desktop.hbs"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDY2QTAxNDNEODY4MEZFNTgKUldSWS9vQ0dQUlNnWnAzdWFBV2c2eVd4L0hzb1hCMVF6aEc4VnBSb08xUUJpN3RrNlhwZzIyTkkK",
+      "endpoints": ["https://github.com/Pandipipas/scoreko/releases/latest/download/latest.json"],
+      "dangerousInsecureTransportProtocol": false
+    }
+  }
+}

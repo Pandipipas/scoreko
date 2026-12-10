@@ -1,0 +1,165 @@
+.glass-panel {
+  background: var(--glass-bg);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--border-subtle) !important;
+  box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.3) !important;
+  border-radius: 12px !important;
+  overflow: hidden;
+}
+
+.card-accent-top {
+  position: relative;
+
+  &::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 2px;
+    background: var(
+      --card-accent,
+      linear-gradient(
+        90deg,
+        rgba(230, 107, 60, 0.9) 0%,
+        rgba(230, 107, 60, 0.25) 60%,
+        transparent 100%
+      )
+    );
+    opacity: 0.78;
+    pointer-events: none;
+    z-index: 2;
+  }
+}
+
+.glass-tooltip {
+  background: rgba(22, 24, 32, 0.92) !important;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+  color: var(--text-base);
+  font-size: 0.78rem;
+  padding: 6px 10px;
+  border-radius: 6px;
+}
+
+.glass-dropdown {
+  background: rgba(18, 20, 28, 0.96) !important;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  color: var(--text-base);
+  overflow-y: auto !important;
+  overflow-x: hidden;
+
+  .q-item {
+    color: var(--text-base);
+    transition:
+      background-color 0.08s ease,
+      color 0.08s ease;
+
+    &:hover,
+    &.q-manual-focusable--focused {
+      background: rgba(230, 107, 60, 0.15) !important;
+      color: var(--q-primary) !important;
+    }
+
+    &.q-item--active {
+      background: rgba(230, 107, 60, 0.25) !important;
+      color: var(--q-primary) !important;
+      font-weight: 600;
+    }
+  }
+}
+
+.app-notify {
+  --notify-accent: #38bdf8;
+
+  background: rgba(18, 20, 28, 0.94) !important;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border-subtle) !important;
+  border-left: 3px solid var(--notify-accent) !important;
+  border-radius: 10px !important;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45) !important;
+  color: var(--text-base) !important;
+  max-width: 420px;
+  min-width: 260px;
+  padding: 6px 10px;
+
+  &--success {
+    --notify-accent: #34d399;
+  }
+
+  &--error {
+    --notify-accent: #f87171;
+  }
+
+  &--warning {
+    --notify-accent: #fbbf24;
+  }
+
+  &--info {
+    --notify-accent: #38bdf8;
+  }
+
+  .q-notification__icon {
+    color: var(--notify-accent) !important;
+    font-size: 20px;
+    margin-right: 10px;
+  }
+
+  .q-notification__message {
+    font-size: 0.85rem;
+    font-weight: 500;
+    line-height: 1.35;
+    color: var(--text-base);
+    padding: 4px 0;
+  }
+
+  .q-notification__caption {
+    font-size: 0.76rem;
+    color: var(--text-muted);
+    opacity: 1;
+    margin-top: 2px;
+  }
+
+  .q-notification__actions {
+    margin-left: 8px;
+    gap: 2px;
+  }
+
+  .q-notification__progress {
+    height: 2px;
+    background: var(--notify-accent) !important;
+    opacity: 0.78;
+  }
+
+  .q-notification__badge {
+    background: rgba(18, 20, 28, 0.96) !important;
+    color: var(--notify-accent) !important;
+    border: 1px solid var(--notify-accent);
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    font-weight: 700;
+  }
+
+  .app-notify__action {
+    color: var(--notify-accent) !important;
+    font-weight: 600;
+    font-size: 0.8rem;
+  }
+
+  .app-notify__close {
+    opacity: 0.65;
+    transition:
+      opacity 0.15s ease,
+      color 0.15s ease;
+
+    &:hover {
+      opacity: 1;
+      color: var(--text-base) !important;
+    }
+  }
+}

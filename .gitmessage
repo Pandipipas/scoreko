@@ -1,0 +1,26 @@
+# <type>(<scope>): <short imperative description>  (<= 72 chars, lowercase, no trailing period)
+# Example: fix(graphics): resolve alignment issue in scoreboard
+#
+# [Optional] Detailed description: Why is this change being made?
+#
+# [Optional] Footers (e.g. Fixes #123, BREAKING CHANGE: ...)
+#
+# --- TYPE GUIDE ---
+# feat     : New feature
+# fix      : Bug fix
+# ui       : Visual changes / CSS / layout / animations
+# refactor : Code restructuring without behavior change
+# perf     : Performance improvement
+# style    : Formatting or lint-only fixes (cargo fmt, ESLint)
+# docs     : Documentation updates (README, CHANGELOG, etc.)
+# test     : Add or modify tests
+# build    : Build system, packaging, or dependency updates
+# ci       : GitHub Actions workflows and CI configuration
+# chore    : Routine maintenance (version bumps, release prep, cleanup)
+#
+# --- COMMON SCOPES GUIDE (Optional, lowercase) ---
+# Omit scope for repo-wide changes. Use a specific scope when helpful:
+# (dashboard), (tournament-hub), (graphics), (players), (packs), (i18n)
+# (core), (rust), (integrations), (startgg), (challonge)
+# (desktop), (updater), (windows), (linux), (macos)
+# (ci), (build), (release), (deps)

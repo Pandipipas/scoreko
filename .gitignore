@@ -1,0 +1,54 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+
+# Dependency directories
+node_modules/
+
+# TypeScript cache
+*.tsbuildinfo
+
+# Build outputs
+/dist/
+
+# Rust / Tauri build outputs
+/src-tauri/target/
+/src-tauri/gen/
+/release/
+.xwin-cache/
+
+# Local runtime & environment
+/db/
+*.sqlite
+*.sqlite3
+*.sqlite-journal
+*.db
+*.db-shm
+*.db-wal
+/packs/
+/cfg/
+.env
+.env.*
+!.env.example
+
+# Keys, certificates & encryption artifacts
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.minisign
+*encryption-key*
+
+# Test coverage
+coverage/
+
+# IDE settings
+.vscode/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
