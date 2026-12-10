@@ -107,7 +107,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDY2QTAxNDNEODY4MEZFNTgKUldSWS9vQ0dQUlNnWnAzdWFBV2c2eVd4L0hzb1hCMVF6aEc4VnBSb08xUUJpN3RrNlhwZzIyTkkK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDREOTEzMjQ3RkE0MkFBNjkKUldScHFrTDZSektSVFpyZmI3MHVnRTJ5MGgwUG1qOEplUHkyN1RYb2h4RDUxYVlVeVI0VEl5U2wK",
       "endpoints": ["https://github.com/Pandipipas/scoreko/releases/latest/download/latest.json"],
       "dangerousInsecureTransportProtocol": false
     }
