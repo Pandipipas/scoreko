@@ -1,0 +1,61 @@
+[package]
+name = "scoreko"
+version = "0.8.0"
+description = "Scoreko desktop control panel and local overlay server"
+authors = ["Pandipipas"]
+license = "GPL-3.0-only"
+repository = "https://github.com/Pandipipas/scoreko"
+edition = "2021"
+default-run = "Scoreko"
+
+[lib]
+name = "scoreko_lib"
+path = "src/lib.rs"
+
+[[bin]]
+name = "Scoreko"
+path = "src/main.rs"
+
+[features]
+default = []
+# set by `tauri build` to serve the bundled frontend
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+anyhow = "1.0"
+axum = { version = "0.8", features = ["ws", "json"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+directories = "6.0"
+futures-util = "0.3"
+http-body-util = "0.1"
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "ring", "tls12", "webpki-tokio"] }
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "http2", "tokio"] }
+parking_lot = "0.12"
+percent-encoding = "2.3"
+ring = "0.17"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tauri = { version = "2", features = [] }
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-updater = "2"
+tokio = { version = "1.0", features = ["full"] }
+tower-http = { version = "0.6", features = ["cors", "fs", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+url = "2.5"
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+opt-level = 3
+strip = false

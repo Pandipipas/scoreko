@@ -1,0 +1,210 @@
+// @vitest-environment happy-dom
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { handleWsMessage, isEqual, serverSnapshot, useReplicant } from '../client';
+
+describe('bridge client', () => {
+  beforeEach(() => {
+    vi.mocked(fetch).mockClear();
+  });
+
+  describe('isEqual utility', () => {
+    it('compares primitives correctly', () => {
+      expect(isEqual(1, 1)).toBe(true);
+      expect(isEqual(1, 2)).toBe(false);
+      expect(isEqual('hello', 'hello')).toBe(true);
+      expect(isEqual('hello', 'world')).toBe(false);
+      expect(isEqual(true, true)).toBe(true);
+      expect(isEqual(true, false)).toBe(false);
+      expect(isEqual(null, null)).toBe(true);
+      expect(isEqual(undefined, undefined)).toBe(true);
+      expect(isEqual(null, undefined)).toBe(false);
+      expect(isEqual(0, '0')).toBe(false);
+      expect(isEqual(NaN, NaN)).toBe(true);
+    });
+
+    it('compares shallow and nested objects deeply', () => {
+      const objA = { name: 'Player1', score: 10, meta: { active: true } };
+      const objB = { name: 'Player1', score: 10, meta: { active: true } };
+      const objDiff = { name: 'Player1', score: 10, meta: { active: false } };
+      const objMissingKey = { name: 'Player1', score: 10 };
+
+      expect(isEqual(objA, objB)).toBe(true);
+      expect(isEqual(objA, objDiff)).toBe(false);
+      expect(isEqual(objA, objMissingKey)).toBe(false);
+      expect(isEqual(objA, null)).toBe(false);
+      expect(isEqual({}, {})).toBe(true);
+    });
+
+    it('compares arrays correctly', () => {
+      expect(isEqual([1, 2, 3], [1, 2, 3])).toBe(true);
+      expect(isEqual([1, 2], [1, 2, 3])).toBe(false);
+      expect(isEqual([{ id: 'a' }], [{ id: 'a' }])).toBe(true);
+      expect(isEqual([{ id: 'a' }], [{ id: 'b' }])).toBe(false);
+    });
+  });
+
+  describe('WS message handling', () => {
+    it('handles "init" message by populating replicants', () => {
+      const replicant = useReplicant<{ title: string; count: number }>('initTestRep', {
+        defaultValue: { title: 'initial', count: 0 },
+      });
+
+      expect(replicant.data).toEqual({ title: 'initial', count: 0 });
+
+      handleWsMessage({
+        type: 'init',
+        replicants: {
+          initTestRep: { title: 'updated-from-init', count: 42 },
+          unregisteredRep: 'snapshot-value',
+        },
+      });
+
+      expect(replicant.data).toEqual({ title: 'updated-from-init', count: 42 });
+      expect(serverSnapshot.get('unregisteredRep')).toBe('snapshot-value');
+    });
+
+    it('handles "replicant:update" message to update registered replicants', () => {
+      const rep = useReplicant<{ status: string }>('statusRep', {
+        defaultValue: { status: 'idle' },
+      });
+
+      expect(rep.data?.status).toBe('idle');
+
+      handleWsMessage({
+        type: 'replicant:update',
+        name: 'statusRep',
+        value: { status: 'running' },
+      });
+
+      expect(rep.data?.status).toBe('running');
+      expect(serverSnapshot.get('statusRep')).toEqual({ status: 'running' });
+    });
+
+    it('filters out redundant remote updates when values are equal (isEqual)', () => {
+      const rep = useReplicant<{ val: number }>('filterTestRep', {
+        defaultValue: { val: 100 },
+      });
+
+      handleWsMessage({
+        type: 'replicant:update',
+        name: 'filterTestRep',
+        value: { val: 200 },
+      });
+
+      expect(rep.data).toEqual({ val: 200 });
+      const firstRef = rep.data;
+
+      // same payload shouldn't replace the object reference
+      handleWsMessage({
+        type: 'replicant:update',
+        name: 'filterTestRep',
+        value: { val: 200 },
+      });
+
+      expect(rep.data).toBe(firstRef);
+      expect(rep.changed).toBe(false);
+    });
+
+    it('parses raw JSON string WS messages and ignores malformed JSON gracefully', () => {
+      const rep = useReplicant<{ text: string }>('jsonParseRep', {
+        defaultValue: { text: 'start' },
+      });
+
+      const spyError = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      handleWsMessage(
+        JSON.stringify({
+          type: 'replicant:update',
+          name: 'jsonParseRep',
+          value: { text: 'parsed-from-string' },
+        }),
+      );
+
+      expect(rep.data?.text).toBe('parsed-from-string');
+
+      handleWsMessage('{ invalid json string ...');
+      expect(spyError).toHaveBeenCalled();
+
+      spyError.mockRestore();
+    });
+
+    it('does not bounce remote updates back as local saves', async () => {
+      vi.useFakeTimers();
+      try {
+        const rep = useReplicant<{ count: number }>('noBounceRep', {
+          defaultValue: { count: 0 },
+          debounceMs: 50,
+        });
+
+        handleWsMessage({
+          type: 'replicant:update',
+          name: 'noBounceRep',
+          value: { count: 99 },
+        });
+
+        await Promise.resolve();
+        vi.advanceTimersByTime(100);
+
+        expect(rep.data).toEqual({ count: 99 });
+        expect(rep.changed).toBe(false);
+        expect(fetch).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('preserves pending debounced local edits when server echoes last synced value', async () => {
+      vi.useFakeTimers();
+      try {
+        const rep = useReplicant<{ count: number }>('pendingEchoRep', {
+          defaultValue: { count: 0 },
+          debounceMs: 100,
+        });
+
+        handleWsMessage({
+          type: 'replicant:update',
+          name: 'pendingEchoRep',
+          value: { count: 1 },
+        });
+        expect(rep.data).toEqual({ count: 1 });
+
+        rep.data!.count = 2;
+        await Promise.resolve();
+        expect(rep.changed).toBe(true);
+
+        handleWsMessage({
+          type: 'init',
+          replicants: { pendingEchoRep: { count: 1 } },
+        });
+
+        vi.advanceTimersByTime(150);
+        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(fetch).toHaveBeenCalledWith(
+          '/api/replicants/pendingEchoRep',
+          expect.objectContaining({
+            method: 'PUT',
+            body: JSON.stringify({ count: 2 }),
+          }),
+        );
+        const [, init] = vi.mocked(fetch).mock.calls[0]!;
+        expect((init as RequestInit).keepalive).toBeUndefined();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('omits keepalive during unload flush when payload exceeds 60 KiB', () => {
+      const rep = useReplicant<{ blob: string }>('largePayloadRep', {
+        defaultValue: { blob: '' },
+        debounceMs: 100,
+      });
+
+      rep.data!.blob = 'x'.repeat(65_000);
+      window.dispatchEvent(new Event('pagehide'));
+
+      expect(fetch).toHaveBeenCalledTimes(1);
+      const [, init] = vi.mocked(fetch).mock.calls[0]!;
+      expect((init as RequestInit).keepalive).toBeUndefined();
+    });
+  });
+});

@@ -1,0 +1,78 @@
+.underlined-field {
+  .q-field__control {
+    min-height: 28px;
+    padding: 0;
+    background: transparent;
+    border-radius: 0;
+  }
+
+  .q-field__control:before,
+  .q-field__control:after {
+    border: 0;
+    border-bottom: 1px solid var(--border-medium);
+  }
+
+  .q-field__native,
+  .q-field__input,
+  .q-field__label {
+    color: var(--text-base);
+  }
+}
+
+.desk-field {
+  .q-field__control {
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.032);
+    min-height: 40px;
+    transition:
+      background-color 0.2s ease,
+      border-color 0.2s ease;
+
+    &:before {
+      border-color: var(--border-subtle);
+    }
+
+    &:hover:before {
+      border-color: var(--border-medium);
+    }
+  }
+
+  &.q-field--focused .q-field__control {
+    background: rgba(255, 255, 255, 0.055);
+  }
+
+  &.q-field--focused .q-field__control:after {
+    border-color: var(--field-accent, var(--side-accent, var(--q-primary)));
+    border-width: 1.5px;
+  }
+
+  .q-field__label {
+    color: var(--text-muted);
+    font-size: 0.8rem;
+  }
+
+  .q-field__native,
+  .q-field__input {
+    color: var(--text-base);
+    font-size: 0.84rem;
+  }
+
+  .q-field__prepend {
+    color: var(--text-muted);
+    padding-right: 6px;
+  }
+}
+
+.desk-field--compact {
+  .q-field__control,
+  .q-field__marginal {
+    height: 34px;
+    min-height: 34px;
+  }
+
+  .q-field__native,
+  .q-field__input {
+    min-height: 32px;
+    font-size: 0.8rem;
+  }
+}

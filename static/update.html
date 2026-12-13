@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:;"
+    />
+    <link rel="icon" type="image/png" href="/static/icons/icon.png" />
+    <title>Scoreko - Update</title>
+    <link rel="stylesheet" href="updater-shared.css" />
+    <style>
+      .pill-arrow {
+        color: var(--text-dim);
+        font-size: 0.75rem;
+      }
+      .pulse-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background-color: var(--primary);
+        display: inline-block;
+        animation: pulse-dot-anim 1.8s infinite;
+      }
+      @keyframes pulse-dot-anim {
+        0%,
+        100% {
+          opacity: 0.4;
+          transform: scale(0.9);
+        }
+        50% {
+          opacity: 1;
+          transform: scale(1.2);
+        }
+      }
+
+      .window-content {
+        padding: 12px 18px 10px;
+        position: relative;
+      }
+
+      .state-view {
+        display: none;
+        flex: 1;
+        flex-direction: column;
+        animation: updater-fade-in 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+        overflow: hidden;
+      }
+      .state-view.active {
+        display: flex;
+      }
+
+      .changelog-card {
+        padding: 10px 12px;
+        font-size: 0.8125rem;
+        line-height: 1.5;
+        min-height: 110px;
+      }
+      .changelog-card h2,
+      .changelog-card h3,
+      .changelog-card h4 {
+        margin: 6px 0 3px 0;
+        color: #fff;
+        font-size: 0.825rem;
+        font-weight: 600;
+      }
+      .changelog-card h2:first-child,
+      .changelog-card h3:first-child,
+      .changelog-card h4:first-child {
+        margin-top: 0;
+      }
+      .changelog-card ul {
+        margin: 4px 0 6px 0;
+        padding-left: 18px;
+      }
+      .changelog-card li {
+        margin-bottom: 3px;
+        color: var(--text-base);
+      }
+      .changelog-card p {
+        margin: 4px 0;
+        color: var(--text-base);
+      }
+
+      .status-centered-container {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: center;
+        text-align: center;
+        padding: 6px 12px;
+      }
+      .status-icon-circle {
+        width: 44px;
+        height: 44px;
+        border-radius: 50%;
+        background: rgba(230, 107, 60, 0.12);
+        border: 1px solid rgba(230, 107, 60, 0.35);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        margin-bottom: 12px;
+        color: var(--primary);
+      }
+      .status-icon-circle.positive {
+        background: rgba(76, 175, 80, 0.12);
+        border-color: rgba(76, 175, 80, 0.35);
+        color: var(--positive);
+      }
+      .status-icon-circle.negative {
+        background: rgba(255, 82, 82, 0.12);
+        border-color: rgba(255, 82, 82, 0.35);
+        color: var(--negative);
+      }
+      .status-icon-circle svg {
+        width: 22px;
+        height: 22px;
+      }
+
+      .progress-container {
+        width: 100%;
+        max-width: 380px;
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid var(--border-subtle);
+        border-radius: 9999px;
+        height: 8px;
+        overflow: hidden;
+        margin: 14px 0 8px;
+        position: relative;
+        box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.3);
+      }
+      .progress-bar {
+        height: 100%;
+        background: linear-gradient(90deg, var(--primary) 0%, var(--secondary) 100%);
+        width: 0%;
+        transition: width 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+        border-radius: 9999px;
+        box-shadow: 0 0 10px rgba(230, 107, 60, 0.4);
+      }
+      .progress-info-row {
+        width: 100%;
+        max-width: 380px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 0.75rem;
+        color: var(--text-muted);
+      }
+      .progress-text {
+        font-weight: 600;
+        color: var(--primary);
+      }
+
+      .error-text {
+        color: var(--negative);
+        font-size: 0.775rem;
+        background: rgba(255, 82, 82, 0.08);
+        border: 1px solid rgba(255, 82, 82, 0.22);
+        border-radius: 6px;
+        padding: 8px 12px;
+        font-family: var(--font-mono);
+        width: 100%;
+        max-width: 380px;
+        text-align: left;
+        max-height: 80px;
+        overflow-y: auto;
+        margin: 8px 0;
+        word-break: break-word;
+        user-select: text;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="window-container">
+      <div class="window-header">
+        <div class="brand-group">
+          <img src="icons/icon.png" class="logo" alt="Scoreko Logo" />
+          <div class="brand-text">
+            <span class="brand-title">Scoreko</span>
+            <span class="brand-sub">Software Update</span>
+          </div>
+        </div>
+        <div class="version-tags" id="header-version-tags">
+          <span class="pill" id="pill-current-version"></span>
+          <span class="pill-arrow" id="pill-arrow" style="display: none">&rarr;</span>
+          <span class="pill pill-primary" id="pill-target-version" style="display: none"></span>
+        </div>
+      </div>
+
+      <div class="window-content">
+        <div id="view-available" class="state-view">
+          <div class="meta-header">
+            <div class="title" id="available-title">Update Available</div>
+            <div class="description" id="available-desc">
+              A new version of Scoreko is available to download.
+            </div>
+          </div>
+          <div class="changelog-card" id="available-changelog">
+            <h4>Release Notes</h4>
+            <p>No release notes provided.</p>
+          </div>
+        </div>
+
+        <div id="view-downloading" class="state-view">
+          <div class="status-centered-container">
+            <div class="status-icon-circle">
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+            </div>
+            <div class="title">Downloading Update</div>
+            <div class="description">Downloading the update package.</div>
+            <div class="progress-container">
+              <div class="progress-bar" id="progress-bar"></div>
+            </div>
+            <div class="progress-info-row">
+              <span id="progress-detail">Starting download...</span>
+              <span class="progress-text" id="progress-text">0%</span>
+            </div>
+          </div>
+        </div>
+
+        <div id="view-ready" class="state-view">
+          <div class="status-centered-container">
+            <div class="status-icon-circle positive">
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <polyline points="20 6 9 17 4 12"></polyline>
+              </svg>
+            </div>
+            <div class="title" id="ready-title">Update Ready to Install</div>
+            <div class="description" id="ready-desc">
+              The application will restart to complete the installation.
+            </div>
+          </div>
+        </div>
+
+        <div id="view-error" class="state-view">
+          <div class="status-centered-container">
+            <div class="status-icon-circle negative">
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <circle cx="12" cy="12" r="10"></circle>
+                <line x1="12" y1="8" x2="12" y2="12"></line>
+                <line x1="12" y1="16" x2="12.01" y2="16"></line>
+              </svg>
+            </div>
+            <div class="title">Update Error</div>
+            <div class="error-text" id="error-text">Failed to download the update package.</div>
+            <div class="description">Check your network connection and try again.</div>
+          </div>
+        </div>
+
+        <div id="view-idle" class="state-view">
+          <div class="status-centered-container">
+            <div class="status-icon-circle">
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                <polyline points="9 12 11 14 15 10"></polyline>
+              </svg>
+            </div>
+            <div class="title" id="idle-title">No Pending Updates</div>
+            <div class="description" id="idle-desc">
+              Scoreko is running the latest installed version.
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="window-footer">
+        <span class="footer-hint" id="footer-hint"></span>
+
+        <button class="btn-secondary" id="btn-dismiss" style="display: none">
+          Remind me later
+        </button>
+        <button class="btn-primary" id="btn-download" style="display: none">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+          Download &amp; Install
+        </button>
+
+        <button class="btn-secondary" id="btn-minimize-dl" style="display: none">Hide</button>
+
+        <button class="btn-secondary" id="btn-later" style="display: none">Later</button>
+        <button class="btn-primary" id="btn-install" style="display: none">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67" />
+          </svg>
+          Restart &amp; Install
+        </button>
+
+        <button class="btn-primary" id="btn-close-error" style="display: none">OK</button>
+        <button class="btn-primary" id="btn-close-idle" style="display: none">OK</button>
+      </div>
+    </div>
+
+    <script src="lib/purify.min.js"></script>
+    <script src="lib/markdown.js"></script>
+    <script src="lib/update.js"></script>
+  </body>
+</html>

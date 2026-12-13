@@ -1,0 +1,415 @@
+<script setup lang="ts">
+import { useHead } from '@unhead/vue';
+import { computed, onBeforeUnmount, ref } from 'vue';
+import {
+  GRAPHICS,
+  buildGraphicUrl,
+  buildObsDragPayload,
+  getGraphicKey,
+  type GraphicConfig,
+  type PreviewBackdrop,
+} from '@/shared/graphics';
+import { commentarySkins } from '@/shared/commentary-skins';
+import { scoreboardSkins } from '@/shared/scoreboard-skins';
+import GraphicOverlayCard, { type SkinOption } from '../components/graphics/GraphicOverlayCard.vue';
+import GraphicPreviewDialog from '../components/graphics/GraphicPreviewDialog.vue';
+import { useNotify } from '../composables/useNotify';
+import { useDashboardUi } from '../composables/useDashboardUi';
+import { t } from '../i18n';
+import { useGraphicsSettingsStore } from '../stores/graphics-settings';
+import { copyTextToClipboard } from '../util/clipboard';
+
+defineOptions({ name: 'GraphicsView' });
+
+type GraphicCardId = 'scoreboard' | 'commentary';
+
+interface GraphicCardItem {
+  id: GraphicCardId;
+  label: string;
+  icon: string;
+  graphic: GraphicConfig;
+  url: string;
+  previewUrl: string;
+  skinOptions: SkinOption[];
+}
+
+useHead(() => ({ title: t('graphicsTitle') }));
+
+const graphicsStore = useGraphicsSettingsStore();
+const ux = useDashboardUi();
+const { notifySuccess, notifyError } = useNotify();
+
+const showObsGuide = ref(false);
+const samplePreviewActive = ref(false);
+const previewVisible = ref<Record<GraphicCardId, boolean>>({
+  scoreboard: true,
+  commentary: true,
+});
+const previewBackdrop = ref<PreviewBackdrop>('checker');
+const copiedCardId = ref<GraphicCardId | null>(null);
+const expandedCardId = ref<GraphicCardId | null>(null);
+
+let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
+
+const origin = window.location.origin;
+
+const canonicalScoreboardGraphic = GRAPHICS.find(
+  (graphic) => getGraphicKey(graphic) === 'scoreboard',
+);
+
+const commentaryGraphic = GRAPHICS.find((graphic) => getGraphicKey(graphic).includes('commentary'));
+
+const withSampleQuery = (url: string): string =>
+  samplePreviewActive.value ? `${url}${url.includes('?') ? '&' : '?'}preview=sample` : url;
+
+const cards = computed<GraphicCardItem[]>(() => {
+  const result: GraphicCardItem[] = [];
+
+  if (canonicalScoreboardGraphic) {
+    const url = buildGraphicUrl(origin, canonicalScoreboardGraphic);
+    result.push({
+      id: 'scoreboard',
+      label: t('graphicsScoreboard'),
+      icon: 'scoreboard',
+      graphic: canonicalScoreboardGraphic,
+      url,
+      previewUrl: withSampleQuery(url),
+      skinOptions: scoreboardSkins.map((skin) => ({
+        label: skin.name,
+        value: skin.id,
+      })),
+    });
+  }
+
+  if (commentaryGraphic) {
+    const url = buildGraphicUrl(origin, commentaryGraphic);
+    result.push({
+      id: 'commentary',
+      label: t('graphicsCommentary'),
+      icon: 'mic',
+      graphic: commentaryGraphic,
+      url,
+      previewUrl: withSampleQuery(url),
+      skinOptions: commentarySkins.map((skin) => ({
+        label: skin.name,
+        value: skin.id,
+      })),
+    });
+  }
+
+  return result;
+});
+
+const expandedCard = computed(
+  () => cards.value.find((card) => card.id === expandedCardId.value) ?? null,
+);
+
+const isDialogOpen = computed({
+  get: () => expandedCard.value !== null,
+  set: (value: boolean) => {
+    if (!value) {
+      expandedCardId.value = null;
+    }
+  },
+});
+
+const getSkinValue = (cardId: GraphicCardId): string =>
+  cardId === 'scoreboard' ? graphicsStore.scoreboardSkin : graphicsStore.commentarySkin;
+
+const setSkinValue = (cardId: GraphicCardId, value: string) => {
+  if (!value) return;
+  if (cardId === 'scoreboard') {
+    graphicsStore.scoreboardSkin = value;
+  } else {
+    graphicsStore.commentarySkin = value;
+  }
+};
+
+const restoreSamplePreview = () => {
+  samplePreviewActive.value = false;
+};
+
+const toggleSampleMatchPreview = () => {
+  if (samplePreviewActive.value) {
+    restoreSamplePreview();
+    return;
+  }
+
+  samplePreviewActive.value = true;
+  for (const card of cards.value) {
+    previewVisible.value[card.id] = true;
+  }
+};
+
+const copyUrl = async (card: GraphicCardItem) => {
+  const copied = await copyTextToClipboard(card.url);
+
+  if (!copied) {
+    notifyError(t('graphicsCopyFailed'));
+    return;
+  }
+
+  if (copyResetTimer) {
+    clearTimeout(copyResetTimer);
+  }
+
+  copiedCardId.value = card.id;
+  ux.markObsConfigured();
+  notifySuccess(t('graphicsCopied'));
+  copyResetTimer = setTimeout(() => {
+    copiedCardId.value = null;
+    copyResetTimer = null;
+  }, 2000);
+};
+
+const openUrl = (card: GraphicCardItem) => {
+  window.open(card.url, '_blank', 'noopener,noreferrer');
+};
+
+const onDragStart = (event: DragEvent, card: GraphicCardItem) => {
+  ux.markObsConfigured();
+  const payload = JSON.stringify(buildObsDragPayload(origin, card.graphic));
+
+  event.dataTransfer?.setData('text/uri-list', card.url);
+  event.dataTransfer?.setData('text/plain', card.url);
+  event.dataTransfer?.setData('application/x-obs-browser-source', payload);
+  event.dataTransfer?.setData('application/json', payload);
+  event.dataTransfer?.setDragImage?.(new Image(), 0, 0);
+};
+
+onBeforeUnmount(() => {
+  if (copyResetTimer) {
+    clearTimeout(copyResetTimer);
+    copyResetTimer = null;
+  }
+});
+</script>
+
+<template>
+  <QPage class="app-page">
+    <div class="graphics-content app-page__inner">
+      <div class="graphics-toolbar q-mb-md dashboard-stagger-1">
+        <div class="graphics-toolbar__actions">
+          <QBtn
+            outline
+            dense
+            no-caps
+            size="sm"
+            :color="samplePreviewActive ? 'warning' : 'primary'"
+            :icon="samplePreviewActive ? 'restore' : 'science'"
+            :label="
+              samplePreviewActive
+                ? t('graphicsSamplePreviewRestore')
+                : t('graphicsSamplePreviewBtn')
+            "
+            class="subtle-action-btn graphics-toolbar__btn"
+            @click="toggleSampleMatchPreview"
+          >
+            <QTooltip class="glass-tooltip">
+              {{ t('graphicsSamplePreviewTooltip') }}
+            </QTooltip>
+          </QBtn>
+
+          <QBtn
+            flat
+            dense
+            no-caps
+            size="sm"
+            :color="showObsGuide ? 'primary' : 'grey-5'"
+            icon="help_outline"
+            :label="t('graphicsObsGuideBtn')"
+            class="graphics-toolbar__btn"
+            @click="showObsGuide = !showObsGuide"
+          />
+        </div>
+      </div>
+
+      <QSlideTransition>
+        <div v-if="showObsGuide" class="q-mb-md">
+          <QCard class="glass-panel card-accent-top obs-guide-card">
+            <QCardSection class="q-py-sm q-px-md">
+              <div class="row items-center justify-between q-mb-sm">
+                <span class="text-subtitle2 text-weight-bold">
+                  {{ t('graphicsObsGuideTitle') }}
+                </span>
+                <QBtn
+                  flat
+                  dense
+                  round
+                  size="xs"
+                  color="grey-5"
+                  icon="close"
+                  @click="showObsGuide = false"
+                />
+              </div>
+
+              <div class="obs-guide-steps">
+                <div class="obs-step-pill">
+                  <span class="obs-step-num">1</span>
+                  <span>{{ t('graphicsObsGuideStep1') }}</span>
+                </div>
+                <div class="obs-step-pill">
+                  <span class="obs-step-num">2</span>
+                  <span>{{ t('graphicsObsGuideStep2') }}</span>
+                </div>
+                <div class="obs-step-pill">
+                  <span class="obs-step-num">3</span>
+                  <span>{{ t('graphicsObsGuideStep3') }}</span>
+                </div>
+              </div>
+            </QCardSection>
+          </QCard>
+        </div>
+      </QSlideTransition>
+
+      <QSlideTransition>
+        <div v-if="samplePreviewActive" class="q-mb-md">
+          <div class="sample-warning-banner row items-center justify-between q-px-md q-py-sm">
+            <div class="row items-center q-gutter-x-sm">
+              <QIcon name="warning_amber" color="warning" size="20px" />
+              <span class="text-body2 sample-warning-banner__text">
+                {{ t('graphicsSampleActiveBanner') }}
+              </span>
+            </div>
+            <QBtn
+              unelevated
+              dense
+              no-caps
+              size="sm"
+              color="warning"
+              text-color="dark"
+              icon="restore"
+              :label="t('graphicsSampleActiveRestore')"
+              @click="restoreSamplePreview"
+            />
+          </div>
+        </div>
+      </QSlideTransition>
+
+      <div class="row q-col-gutter-lg">
+        <div
+          v-for="(card, index) in cards"
+          :key="card.id"
+          class="col-12 col-lg-6"
+          :class="`dashboard-stagger-${(index % 3) + 1}`"
+        >
+          <GraphicOverlayCard
+            :label="card.label"
+            :icon="card.icon"
+            :graphic="card.graphic"
+            :url="card.url"
+            :preview-url="card.previewUrl"
+            :skin-value="getSkinValue(card.id)"
+            :skin-options="card.skinOptions"
+            :preview-visible="previewVisible[card.id]"
+            :copied="copiedCardId === card.id"
+            :backdrop="previewBackdrop"
+            @update:skin-value="setSkinValue(card.id, $event)"
+            @update:preview-visible="previewVisible[card.id] = $event"
+            @update:backdrop="previewBackdrop = $event"
+            @copy="copyUrl(card)"
+            @open-browser="openUrl(card)"
+            @drag-start="onDragStart($event, card)"
+            @expand="expandedCardId = card.id"
+          />
+        </div>
+      </div>
+    </div>
+
+    <GraphicPreviewDialog
+      v-model="isDialogOpen"
+      :label="expandedCard?.label ?? ''"
+      :graphic="expandedCard?.graphic ?? null"
+      :url="expandedCard?.url ?? ''"
+      :preview-url="expandedCard?.previewUrl ?? ''"
+      :backdrop="previewBackdrop"
+      :copied="expandedCard ? copiedCardId === expandedCard.id : false"
+      @update:backdrop="previewBackdrop = $event"
+      @copy="expandedCard && copyUrl(expandedCard)"
+      @open-browser="expandedCard && openUrl(expandedCard)"
+    />
+  </QPage>
+</template>
+
+<style scoped lang="scss">
+.graphics-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid var(--border-subtle);
+  gap: 12px;
+}
+
+.graphics-toolbar__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.graphics-toolbar__btn {
+  height: 32px;
+  padding: 0 10px;
+}
+
+.obs-guide-card {
+  border-radius: 10px !important;
+  border: 1px solid var(--border-subtle);
+}
+
+.obs-guide-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.obs-step-pill {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid var(--border-subtle);
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+.obs-step-num {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.7rem;
+  font-weight: 700;
+  background: rgba(230, 107, 60, 0.18);
+  color: var(--q-primary);
+  border: 1px solid rgba(230, 107, 60, 0.4);
+}
+
+.sample-warning-banner {
+  border-radius: 10px;
+  background: rgba(242, 192, 55, 0.12);
+  border: 1px solid rgba(242, 192, 55, 0.4);
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sample-warning-banner__text {
+  color: #f7d97e;
+  font-weight: 500;
+}
+
+@media (max-width: 900px) {
+  .obs-guide-steps {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

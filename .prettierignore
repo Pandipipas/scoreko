@@ -1,0 +1,9 @@
+dist
+release
+src-tauri/target
+src-tauri/gen
+static/lib/purify.min.js
+package-lock.json
+CHANGELOG.md
+docs/releases
+*.hbs
