@@ -808,10 +808,10 @@ export default {
   settingsDataHistoryLabel: 'Player tournament history cache',
   settingsDataHistoryStats: '{tournaments} tournaments · {sets} sets indexed',
   settingsDataHistoryEmpty: 'No tournament history cached yet.',
-  settingsDataOnboardingLabel: 'Quick setup guide',
-  settingsDataOnboardingHint: 'Show the onboarding checklist banner on the Dashboard again.',
-  settingsDataOnboardingRestore: 'Restore guide',
-  settingsDataOnboardingVisible: 'Visible',
+  settingsDataTourLabel: 'Interactive tours',
+  settingsDataTourHint: '{done}/{total} page tours completed. Replay or reset them anytime.',
+  settingsDataTourStart: 'Start tour',
+  settingsDataTourReset: 'Reset all',
 
   matchFormatAuto: 'Auto',
   matchFormatFtLabel: 'FT{wins}',
@@ -876,19 +876,79 @@ export default {
   challongeApiQuotaExceeded:
     'Challonge API request limit exceeded. Your Challonge plan allows 500 requests per 30 days (this limit is set by Challonge, not Scoreko). Reduce usage or upgrade your Challonge plan.',
 
-  setupChecklistTitle: 'Quick Setup',
-  setupChecklistSubtitle: 'Get your stream ready in a few steps',
-  setupChecklistProgress: '{done}/{total} ready',
-  setupChecklistDismiss: 'Hide guide',
-  setupChecklistStepPacksTitle: '1. Game Packs',
-  setupChecklistStepPacksDesc: 'Install character renders & logos',
-  setupChecklistStepObsTitle: '2. OBS Overlays',
-  setupChecklistStepObsDesc: 'Drag or copy 1920x1080 Browser Source',
-  setupChecklistStepApiTitle: '3. Platform Account',
-  setupChecklistStepApiDesc: 'Connect start.gg or Challonge',
-  setupChecklistStepTournamentTitle: '4. Pin Tournament',
-  setupChecklistStepTournamentDesc: 'Load brackets & playable sets',
-  setupChecklistMarkObsDone: 'Mark ready',
+  tourBack: 'Back',
+  tourDashboardBannerDesc:
+    'See at a glance what viewers will see on stream: player names, characters, country flags, current score, and Grand Finals [W]/[L] tags. Any change you make below updates this preview and OBS immediately.',
+  tourDashboardBannerTitle: 'Live Scoreboard Preview',
+  tourDashboardBracketDesc:
+    'Set the round text shown on your stream overlay (like Pools, Top 8, or Grand Final), pick Winners or Losers side, or type any custom label.',
+  tourDashboardBracketTitle: 'Round & Bracket Label',
+  tourDashboardCenterDesc:
+    'Pick which game you\'re streaming, choose the set format (like Best of 3 or Best of 5), swap player sides in one click, reset scores to 0–0, or clear the scoreboard for the next match.',
+  tourDashboardCenterTitle: 'Match & Score Controls',
+  tourDashboardCommentaryDesc:
+    'Type your commentators\' names and social handles (like @handle) to show them on the commentary overlay in OBS, with quick buttons to swap or clear them.',
+  tourDashboardCommentaryTitle: 'Commentary Booth',
+  tourDashboardNavSectionsDesc:
+    'Switch between the Scoreboard, Tournament Hub (start.gg / Challonge), OBS Overlays, Game Packs (character art), and saved Players. Each section opens its own quick tour the first time you visit.',
+  tourDashboardNavSectionsTitle: 'Main Sections',
+  tourDashboardNavToolsDesc:
+    'Open Command Palette (Ctrl+K) to jump anywhere fast, view shortcuts or replay tours in Quick Guide (?), connect accounts and configure hotkeys in Settings (Ctrl+,), or check app updates in About.',
+  tourDashboardNavToolsTitle: 'Tools & Settings',
+  tourDashboardPlayersDesc:
+    'Set up Player 1 (left) and Player 2 (right): type or pick a saved player, choose their character and flag, adjust their score (+1/-1), or mark [W]/[L] for Grand Finals.',
+  tourDashboardPlayersTitle: 'Player Panels',
+  tourDashboardQuickMatchesDesc:
+    'Once you connect a tournament in Tournament Hub, upcoming matches appear right here so you can load players onto the scoreboard in one click without typing them manually.',
+  tourDashboardQuickMatchesTitle: 'Quick Matches',
+  tourDashboardWelcomeDesc:
+    'Scoreko controls your live match scoreboard and sends it straight to OBS. Here\'s a quick tour of the main panel — we\'re showing a sample match while the tour runs so nothing gets overwritten.',
+  tourDashboardWelcomeTitle: 'Welcome to Scoreko',
+  tourFinish: 'Finish',
+  tourGraphicsCommentaryDesc:
+    'Pick a style for your commentators\' lower-third and add it to OBS the same way so caster names and handles update live from the Dashboard.',
+  tourGraphicsCommentaryTitle: 'Commentary Overlay',
+  tourGraphicsScoreboardDesc:
+    'Pick how your live scoreboard looks on stream. Use "Drag into OBS" or "Copy URL" to add it in OBS as a 1920x1080 Browser Source — it updates automatically whenever you change scores.',
+  tourGraphicsScoreboardTitle: 'Scoreboard Overlay',
+  tourGraphicsToolbarDesc:
+    'Turn on a temporary sample match to see how skins look without touching your real scoreboard, or open the step-by-step guide to connect Scoreko with OBS.',
+  tourGraphicsToolbarTitle: 'Test Preview & OBS Setup',
+  tourNext: 'Next',
+  tourPacksCatalogDesc:
+    'Install packs for the games you run so Scoreko has character portraits and game logos ready for your scoreboard and OBS overlays. Filter by Installed, Available, or Updates.',
+  tourPacksCatalogTitle: 'Game Pack Catalog',
+  tourPacksDetailDesc:
+    'Click any game to browse its included characters, set it as your active game on the scoreboard, or update and repair its files.',
+  tourPacksDetailTitle: 'Pack Details & Characters',
+  tourPacksSummaryDesc:
+    'See how many game packs you have installed and how much disk space they use, refresh the catalog for new games, or verify files if any portrait looks missing.',
+  tourPacksSummaryTitle: 'Installed Packs & Updates',
+  tourPlayersSummaryDesc:
+    'Scoreko saves player profiles so you don\'t have to retype tags, teams, or flags every event. Here you can see your saved players, temporary tournament entries, and linked accounts.',
+  tourPlayersSummaryTitle: 'Player Library Summary',
+  tourPlayersTableDesc:
+    'Click any player to edit their profile, team, country, or match history. You can also select multiple players at once to assign a team or country, merge duplicates, or save temporary players.',
+  tourPlayersTableTitle: 'Player Directory',
+  tourPlayersToolbarDesc:
+    'Add a player manually, pull attendees straight from start.gg or Challonge, or export and import your player list as a JSON backup.',
+  tourPlayersToolbarTitle: 'Add, Import & Backup',
+  tourResetDoneToast: 'All interactive tours have been reset',
+  tourSkip: 'Skip',
+  tourStart: 'Start tour',
+  tourStepCounter: '{current} / {total}',
+  tourTournamentContextDesc:
+    'If your tournament has multiple games or brackets, pick the active event, phase, or pool here and choose the default match format (Auto, FT2, FT3, FT5, etc.).',
+  tourTournamentContextTitle: 'Event, Phase & Match Format',
+  tourTournamentFiltersDesc:
+    'Find a player fast, filter to only Ready or Playable matches (or by station), and switch between the card list and the visual Bracket Tree.',
+  tourTournamentFiltersTitle: 'Search, Filters & Bracket View',
+  tourTournamentHeaderDesc:
+    'Connect or switch between start.gg and Challonge tournaments, sync attendee profiles, review or undo reported match results, and refresh bracket data.',
+  tourTournamentHeaderTitle: 'Tournament Controls',
+  tourTournamentTabsDesc:
+    'Switch between live Matches, the start.gg Stream Queue, assigned Stations, full Participants list, and current Standings.',
+  tourTournamentTabsTitle: 'Tournament Views',
 
   scoreboardMissingPackHint: 'Missing renders for this game? Install in Packs',
   graphicsObsGuideTitle: 'Connect to OBS Studio in 3 steps',
@@ -923,7 +983,7 @@ export default {
   quickGuideShortcutsTitle: 'Keyboard Shortcuts',
   quickGuideShortcutsDisabledHint:
     'Keyboard shortcuts are currently disabled. You can turn them on under Settings > Shortcuts.',
-  quickGuideRestoreChecklist: 'Show Setup Checklist on Dashboard',
+  quickGuideStartTour: 'Replay Interactive Tour',
   quickGuideFlowStep1Title: '1. Pick a playable or queued match',
   quickGuideFlowStep1Desc:
     'Use Tournament Hub or Quick Matches (filter by station or Ready only) and click "Send to Scoreboard".',
@@ -946,6 +1006,8 @@ export default {
   commandPalettePlaceholder: 'Type a command, page, or tournament...',
   commandPaletteEmpty: 'No matching commands found.',
   commandPaletteOpenGuide: 'Open Quick Guide & Shortcuts',
+  commandPaletteStartTour: 'Start Interactive Tour',
+  commandPaletteResetTours: 'Reset All Interactive Tours',
   commandPaletteSwapPlayers: 'Swap Left & Right Players',
   commandPaletteResetScores: 'Reset Match Scores to 0 - 0',
   commandPaletteOpenReport: 'Open Active Match Report Dialog',

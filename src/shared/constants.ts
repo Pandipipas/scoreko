@@ -21,7 +21,7 @@ export const LS_KEYS = {
   PINNED_TOURNAMENTS_HISTORY: 'app.pinned-tournaments-history',
   LANGUAGE: 'app.language',
   ONBOARDING_DISMISSED: 'app.onboarding-dismissed',
-  OBS_OVERLAY_CONFIGURED: 'app.obs-overlay-configured',
+  COMPLETED_TOURS: 'app.completed-tours',
   SHOW_SHORTCUT_HINTS: 'app.show-shortcut-hints',
   ATTACHED_BRACKET: 'app.attached-bracket',
 } as const;

@@ -818,10 +818,11 @@ export default {
   settingsDataHistoryLabel: 'Caché del historial de jugadores',
   settingsDataHistoryStats: '{tournaments} torneos · {sets} sets indexados',
   settingsDataHistoryEmpty: 'Aún no hay historial de torneos en caché.',
-  settingsDataOnboardingLabel: 'Guía rápida inicial',
-  settingsDataOnboardingHint: 'Vuelve a mostrar el checklist de primeros pasos en el Dashboard.',
-  settingsDataOnboardingRestore: 'Restaurar guía',
-  settingsDataOnboardingVisible: 'Visible',
+  settingsDataTourLabel: 'Tours interactivos',
+  settingsDataTourHint:
+    '{done}/{total} tours de vistas completados. Puedes repetirlos o reiniciarlos cuando quieras.',
+  settingsDataTourStart: 'Iniciar tour',
+  settingsDataTourReset: 'Reiniciar todos',
 
   matchFormatAuto: 'Auto',
   matchFormatFtLabel: 'FT{wins}',
@@ -887,19 +888,79 @@ export default {
   challongeApiQuotaExceeded:
     'Límite de peticiones de la API de Challonge superado. Tu plan de Challonge permite 500 peticiones cada 30 días (este límite es de Challonge, no de Scoreko). Reduce el uso o mejora tu plan de Challonge.',
 
-  setupChecklistTitle: 'Primeros pasos',
-  setupChecklistSubtitle: 'Deja tu stream listo en unos pasos',
-  setupChecklistProgress: '{done}/{total} listos',
-  setupChecklistDismiss: 'Ocultar guía',
-  setupChecklistStepPacksTitle: '1. Packs de Juegos',
-  setupChecklistStepPacksDesc: 'Instala renders y logos de personajes',
-  setupChecklistStepObsTitle: '2. Overlays en OBS',
-  setupChecklistStepObsDesc: 'Arrastra o copia la fuente Browser 1920x1080',
-  setupChecklistStepApiTitle: '3. Cuenta de Plataforma',
-  setupChecklistStepApiDesc: 'Conecta start.gg o Challonge',
-  setupChecklistStepTournamentTitle: '4. Fijar Torneo',
-  setupChecklistStepTournamentDesc: 'Carga el bracket y sets jugables',
-  setupChecklistMarkObsDone: 'Marcar listo',
+  tourBack: 'Anterior',
+  tourDashboardBannerDesc:
+    'Comprueba de un vistazo qué verá el público en el stream: nombres, personajes, banderas, marcador actual y etiquetas [W]/[L] de Grand Finals. Cualquier cambio abajo actualiza esta vista y OBS al instante.',
+  tourDashboardBannerTitle: 'Vista previa del marcador',
+  tourDashboardBracketDesc:
+    'Define el texto de la ronda que aparece en tu overlay (como Pools, Top 8 o Grand Final), marca Winners o Losers o escribe cualquier etiqueta personalizada.',
+  tourDashboardBracketTitle: 'Ronda y fase del torneo',
+  tourDashboardCenterDesc:
+    'Elige el juego que estás emitiendo, ajusta el formato del set (al mejor de 3 o de 5), intercambia de lado a los jugadores con un clic, pon el marcador a 0-0 o límpialo para la siguiente partida.',
+  tourDashboardCenterTitle: 'Controles de partida y marcador',
+  tourDashboardCommentaryDesc:
+    'Escribe los nombres y redes (por ejemplo @usuario) de los comentaristas para mostrarlos en el overlay de casters en OBS, con botones rápidos para intercambiarlos o borrarlos.',
+  tourDashboardCommentaryTitle: 'Cabina de comentaristas',
+  tourDashboardNavSectionsDesc:
+    'Muévete entre el Marcador, Torneo (start.gg / Challonge), Gráficos OBS, Packs de juegos (personajes y logos) y Jugadores guardados. Cada sección tiene su propio mini tour la primera vez que entras.',
+  tourDashboardNavSectionsTitle: 'Secciones principales',
+  tourDashboardNavToolsDesc:
+    'Abre la paleta de acciones (Ctrl+K) para moverte rápido, consulta atajos o repite tours en Guía Rápida (?), conecta cuentas y configura atajos en Ajustes (Ctrl+,) o busca actualizaciones en Acerca de.',
+  tourDashboardNavToolsTitle: 'Herramientas y ajustes',
+  tourDashboardPlayersDesc:
+    'Configura al Jugador 1 (izquierda) y al Jugador 2 (derecha): escribe o elige un jugador guardado, selecciona su personaje y bandera, sube o baja puntos (+1/-1) o marca [W]/[L] en Grand Finals.',
+  tourDashboardPlayersTitle: 'Paneles de jugadores',
+  tourDashboardQuickMatchesDesc:
+    'Cuando conectes un torneo en Torneo, aquí aparecerán las partidas pendientes para cargar los jugadores al marcador con un clic, sin tener que escribirlos a mano.',
+  tourDashboardQuickMatchesTitle: 'Partidas rápidas',
+  tourDashboardWelcomeDesc:
+    'Scoreko controla el marcador de tus partidas y lo envía en directo a OBS. Aquí tienes un recorrido rápido por el panel principal: durante el tour verás una partida de ejemplo para que no se sobrescriba nada.',
+  tourDashboardWelcomeTitle: 'Bienvenido a Scoreko',
+  tourFinish: 'Finalizar',
+  tourGraphicsCommentaryDesc:
+    'Elige el diseño para el rótulo de comentaristas y añádelo a OBS de la misma forma para que sus nombres y redes se actualicen en directo desde el panel.',
+  tourGraphicsCommentaryTitle: 'Overlay de comentaristas',
+  tourGraphicsScoreboardDesc:
+    'Elige el diseño de tu marcador en directo. Usa "Arrastrar a OBS" o "Copiar URL" para añadirlo en OBS como Fuente de navegador (1920x1080): se actualizará solo cada vez que cambies un punto.',
+  tourGraphicsScoreboardTitle: 'Overlay de marcador',
+  tourGraphicsToolbarDesc:
+    'Activa una partida de prueba temporal para ver cómo quedan las skins sin tocar tu marcador real, o abre la guía paso a paso para conectar Scoreko con OBS.',
+  tourGraphicsToolbarTitle: 'Vista de prueba y guía OBS',
+  tourNext: 'Siguiente',
+  tourPacksCatalogDesc:
+    'Instala los packs de los juegos que organices para que Scoreko tenga los retratos de personajes y logos listos para el marcador y OBS. Filtra por Instalados, Disponibles o Actualizaciones.',
+  tourPacksCatalogTitle: 'Catálogo de packs',
+  tourPacksDetailDesc:
+    'Pulsa cualquier juego para ver los personajes incluidos, activarlo en el marcador o actualizar y reparar sus archivos.',
+  tourPacksDetailTitle: 'Detalle y personajes',
+  tourPacksSummaryDesc:
+    'Consulta cuántos packs de juegos tienes instalados y cuánto ocupan, refresca el catálogo para ver nuevos juegos o comprueba los archivos si falta alguna imagen.',
+  tourPacksSummaryTitle: 'Packs instalados y estado',
+  tourPlayersSummaryDesc:
+    'Scoreko guarda perfiles de jugadores para que no tengas que escribir tags, equipos o banderas en cada torneo. Aquí ves tus jugadores guardados, los temporales de torneo y las cuentas vinculadas.',
+  tourPlayersSummaryTitle: 'Resumen de jugadores',
+  tourPlayersTableDesc:
+    'Pulsa cualquier jugador para editar su perfil, equipo, país o historial. También puedes seleccionar varios a la vez para asignar equipo o país, fusionar duplicados o guardar jugadores temporales.',
+  tourPlayersTableTitle: 'Directorio de jugadores',
+  tourPlayersToolbarDesc:
+    'Crea un jugador a mano, importa asistentes directamente desde start.gg o Challonge o guarda y restaura tu lista de jugadores en un archivo JSON.',
+  tourPlayersToolbarTitle: 'Añadir, importar y copias',
+  tourResetDoneToast: 'Se han reiniciado todos los tours interactivos',
+  tourSkip: 'Saltar',
+  tourStart: 'Empezar tour',
+  tourStepCounter: '{current} / {total}',
+  tourTournamentContextDesc:
+    'Si tu torneo tiene varios juegos o brackets, elige aquí el evento, fase o pool activo y selecciona el formato de set por defecto (Auto, FT2, FT3, FT5, etc.).',
+  tourTournamentContextTitle: 'Evento, fase y formato',
+  tourTournamentFiltersDesc:
+    'Busca a cualquier jugador rápido, filtra para ver solo partidas listas o jugables (o por estación) y alterna entre la vista de tarjetas y el árbol visual del bracket.',
+  tourTournamentFiltersTitle: 'Búsqueda, filtros y bracket',
+  tourTournamentHeaderDesc:
+    'Conecta o cambia entre torneos de start.gg y Challonge, sincroniza perfiles de asistentes, revisa o deshaz resultados ya reportados y refresca los datos del bracket.',
+  tourTournamentHeaderTitle: 'Controles del torneo',
+  tourTournamentTabsDesc:
+    'Cambia entre las Partidas activas, la Cola de Stream (start.gg), las Estaciones asignadas, la lista de Participantes y la Clasificación actual.',
+  tourTournamentTabsTitle: 'Vistas del torneo',
 
   scoreboardMissingPackHint: '¿Faltan renders de este juego? Descárgalo en Packs',
   graphicsObsGuideTitle: 'Conectar con OBS Studio en 3 pasos',
@@ -935,7 +996,7 @@ export default {
   quickGuideShortcutsTitle: 'Atajos de teclado',
   quickGuideShortcutsDisabledHint:
     'Los atajos de teclado están desactivados. Puedes activarlos en Ajustes > Atajos.',
-  quickGuideRestoreChecklist: 'Mostrar Checklist inicial en el Dashboard',
+  quickGuideStartTour: 'Repetir tour interactivo',
   quickGuideFlowStep1Title: '1. Elige un set jugable o en cola',
   quickGuideFlowStep1Desc:
     'Desde Tournament Hub o Partidas Rápidas (filtra por estación o Solo libres) y pulsa "Poner en marcador".',
@@ -958,6 +1019,8 @@ export default {
   commandPalettePlaceholder: 'Escribe un comando, página o torneo...',
   commandPaletteEmpty: 'No se encontraron comandos que coincidan.',
   commandPaletteOpenGuide: 'Abrir Guía Rápida y Atajos',
+  commandPaletteStartTour: 'Iniciar tour interactivo',
+  commandPaletteResetTours: 'Reiniciar todos los tours',
   commandPaletteSwapPlayers: 'Intercambiar Jugadores Izq/Der',
   commandPaletteResetScores: 'Reiniciar Marcador a 0 - 0',
   commandPaletteOpenReport: 'Abrir Diálogo de Reporte Activo',
