@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { useNotify } from '../../composables/useNotify';
 import { useDashboardUi } from '../../composables/useDashboardUi';
 import { t } from '../../i18n';
@@ -12,6 +12,7 @@ import KeycapHint from './KeycapHint.vue';
 
 defineOptions({ name: 'CommandPaletteDialog' });
 
+const route = useRoute();
 const router = useRouter();
 const bracketStore = useBracketStore();
 const scoreboardStore = useScoreboardStore();
@@ -146,11 +147,32 @@ const allItems = computed<CommandPaletteItem[]>(() => {
     {
       id: 'help-guide',
       label: t('commandPaletteOpenGuide'),
-      keywords: ['help', 'shortcuts', 'tutorial', 'checklist', 'ayuda', 'guia'],
+      keywords: ['help', 'shortcuts', 'tutorial', 'ayuda', 'guia'],
       category: 'help',
       icon: 'help_outline',
       shortcut: '?',
       action: () => ux.openQuickGuide(),
+    },
+    {
+      id: 'help-tour',
+      label: t('commandPaletteStartTour'),
+      keywords: ['tour', 'onboarding', 'walkthrough', 'guide', 'recorrido', 'guia', 'tutorial'],
+      category: 'help',
+      icon: 'explore',
+      action: () => {
+        ux.startTourForRoute(route.path, () => router.push('/'));
+      },
+    },
+    {
+      id: 'help-tour-reset',
+      label: t('commandPaletteResetTours'),
+      keywords: ['tour', 'reset', 'onboarding', 'reiniciar', 'recorrido'],
+      category: 'help',
+      icon: 'restart_alt',
+      action: () => {
+        ux.resetAllTours();
+        notifyInfo(t('tourResetDoneToast'));
+      },
     },
     {
       id: 'help-about',

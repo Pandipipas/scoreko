@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { useHead } from '@unhead/vue';
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { detectDuplicatePlayerGroups, type DuplicatePlayerGroup } from '@/shared/players';
 import type { Schemas } from '@/types';
 import { useCountryOptions } from '../composables/useCountryFilter';
+import { useDashboardUi } from '../composables/useDashboardUi';
 import { useProviderIntegrations } from '../composables/useIntegration';
 import { useNotify } from '../composables/useNotify';
 import { locale, t } from '../i18n';
@@ -11,6 +12,7 @@ import { usePlayerHistoryStore } from '../stores/player-history';
 import { usePlayersStore } from '../stores/players';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
 import { getFlagSvgUrl } from '../util/flags';
+import { TOUR_DEMO_PLAYERS } from '../util/tour-demo-data';
 import PlayerTable, { type PlayerRow } from '../components/players/PlayerTable.vue';
 import PlayerEditDialog from '../components/players/PlayerEditDialog.vue';
 import PlayerBackupDialog from '../components/players/PlayerBackupDialog.vue';
@@ -28,10 +30,26 @@ type Player = PlayersMap[string];
 const playersStore = usePlayersStore();
 const playerHistoryStore = usePlayerHistoryStore();
 const { confirmAction } = useConfirmDialog();
+const ux = useDashboardUi();
 const { notifySuccess } = useNotify();
+
+let tourTimer: ReturnType<typeof setTimeout> | null = null;
 
 onMounted(() => {
   void playerHistoryStore.loadSummary();
+  if (!ux.hasCompletedTour('players')) {
+    tourTimer = setTimeout(() => {
+      tourTimer = null;
+      ux.maybeAutoStartTour('players');
+    }, 350);
+  }
+});
+
+onUnmounted(() => {
+  if (tourTimer !== null) {
+    clearTimeout(tourTimer);
+    tourTimer = null;
+  }
 });
 
 const selectedRows = ref<PlayerRow[]>([]);
@@ -67,14 +85,22 @@ const formatExpiresAt = (ts: number): string =>
     year: 'numeric',
   });
 
-const totalPlayersCount = computed(() => playersStore.rows.length);
+const isTourDemo = computed(
+  () => ux.activeTourId.value === 'players' && playersStore.rows.length === 0,
+);
+
+const displayedRows = computed<PlayerRow[]>(() =>
+  isTourDemo.value ? [...TOUR_DEMO_PLAYERS] : playersStore.rows,
+);
+
+const totalPlayersCount = computed(() => displayedRows.value.length);
 const tournamentOnlyPlayerIds = computed(() =>
-  playersStore.rows.filter((r) => isTournamentOnly(r.id)).map((r) => r.id),
+  isTourDemo.value ? [] : playersStore.rows.filter((r) => isTournamentOnly(r.id)).map((r) => r.id),
 );
 const tournamentOnlyCount = computed(() => tournamentOnlyPlayerIds.value.length);
 const savedPlayersCount = computed(() => totalPlayersCount.value - tournamentOnlyCount.value);
 const linkedPlayersCount = computed(
-  () => playersStore.rows.filter((r) => Boolean(r.startggId || r.challongeId)).length,
+  () => displayedRows.value.filter((r) => Boolean(r.startggId || r.challongeId)).length,
 );
 const canSyncHistory = computed(() =>
   Boolean(startgg.hasTokenConfigured || challonge.hasTokenConfigured),
@@ -275,7 +301,10 @@ const handleMergeAll = (groups: { targetId: string; sourceIds: string[] }[]) => 
 <template>
   <QPage class="app-page">
     <div class="players-content app-page__inner">
-      <QCard class="glass-panel card-accent-top summary-bar dashboard-stagger-1">
+      <QCard
+        class="glass-panel card-accent-top summary-bar dashboard-stagger-1"
+        data-tour="players-summary"
+      >
         <div class="summary-bar__inner">
           <div class="summary-bar__chips">
             <span class="app-chip app-chip--primary app-chip--mono summary-stat-chip">
@@ -341,9 +370,9 @@ const handleMergeAll = (groups: { targetId: string; sourceIds: string[] }[]) => 
         @imported="handleImportBackup"
       />
 
-      <div class="col-12 players-main-column">
+      <div class="col-12 players-main-column" data-tour="players-table">
         <PlayerTable
-          :rows="playersStore.rows"
+          :rows="displayedRows"
           :selected="selectedRows"
           :duplicate-count="detectedDuplicateGroups.length"
           :is-tournament-only="isTournamentOnly"
