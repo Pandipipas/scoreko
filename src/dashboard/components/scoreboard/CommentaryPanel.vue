@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue';
+import { useDashboardUi } from '../../composables/useDashboardUi';
 import { t } from '../../i18n';
 import { useCommentaryStore } from '../../stores/commentary';
 import { cleanTwitterHandle, TWITTER_HANDLE_MAX_LENGTH } from '../../util/bracket-round';
+import { TOUR_DEMO_COMMENTARY } from '../../util/tour-demo-data';
 
 defineOptions({ name: 'CommentaryPanel' });
 
 const commentaryStore = useCommentaryStore();
+const ux = useDashboardUi();
 
 const isSwapping = ref(false);
 let swapTimer: ReturnType<typeof setTimeout> | null = null;
@@ -27,12 +30,33 @@ const handleRightTwitterInput = (value: string | number | null) => {
   commentaryStore.rightCommentatorTwitter = cleanTwitterHandle(value);
 };
 
-const hasLeftData = computed(() =>
+const hasRealLeftData = computed(() =>
   Boolean(commentaryStore.leftCommentator || commentaryStore.leftCommentatorTwitter),
 );
 
-const hasRightData = computed(() =>
+const hasRealRightData = computed(() =>
   Boolean(commentaryStore.rightCommentator || commentaryStore.rightCommentatorTwitter),
+);
+
+const isTourDemo = computed(
+  () => ux.activeTourId.value === 'dashboard' && !hasRealLeftData.value && !hasRealRightData.value,
+);
+
+const hasLeftData = computed(() => isTourDemo.value || hasRealLeftData.value);
+
+const hasRightData = computed(() => isTourDemo.value || hasRealRightData.value);
+
+const displayedLeftName = computed(() =>
+  isTourDemo.value ? TOUR_DEMO_COMMENTARY.leftName : commentaryStore.leftCommentator,
+);
+const displayedLeftTwitter = computed(() =>
+  isTourDemo.value ? TOUR_DEMO_COMMENTARY.leftTwitter : commentaryStore.leftCommentatorTwitter,
+);
+const displayedRightName = computed(() =>
+  isTourDemo.value ? TOUR_DEMO_COMMENTARY.rightName : commentaryStore.rightCommentator,
+);
+const displayedRightTwitter = computed(() =>
+  isTourDemo.value ? TOUR_DEMO_COMMENTARY.rightTwitter : commentaryStore.rightCommentatorTwitter,
 );
 
 const activeBoothCount = computed(() => (hasLeftData.value ? 1 : 0) + (hasRightData.value ? 1 : 0));
@@ -145,13 +169,14 @@ onBeforeUnmount(() => {
         </div>
 
         <QInput
-          v-model="commentaryStore.leftCommentator"
+          :model-value="displayedLeftName"
           :placeholder="t('commentaryHint1')"
           dense
           outlined
           debounce="300"
           color="primary"
           class="desk-field desk-field--compact"
+          @update:model-value="commentaryStore.leftCommentator = String($event ?? '')"
         >
           <template #prepend>
             <QIcon name="person" size="15px" />
@@ -159,7 +184,7 @@ onBeforeUnmount(() => {
         </QInput>
 
         <QInput
-          :model-value="commentaryStore.leftCommentatorTwitter"
+          :model-value="displayedLeftTwitter"
           :placeholder="t('commentaryTwitterHint')"
           :rules="twitterRules"
           :maxlength="TWITTER_HANDLE_MAX_LENGTH + 1"
@@ -202,13 +227,14 @@ onBeforeUnmount(() => {
         </div>
 
         <QInput
-          v-model="commentaryStore.rightCommentator"
+          :model-value="displayedRightName"
           :placeholder="t('commentaryHint2')"
           dense
           outlined
           debounce="300"
           color="primary"
           class="desk-field desk-field--compact"
+          @update:model-value="commentaryStore.rightCommentator = String($event ?? '')"
         >
           <template #prepend>
             <QIcon name="person" size="15px" />
@@ -216,7 +242,7 @@ onBeforeUnmount(() => {
         </QInput>
 
         <QInput
-          :model-value="commentaryStore.rightCommentatorTwitter"
+          :model-value="displayedRightTwitter"
           :placeholder="t('commentaryTwitterHint')"
           :rules="twitterRules"
           :maxlength="TWITTER_HANDLE_MAX_LENGTH + 1"
