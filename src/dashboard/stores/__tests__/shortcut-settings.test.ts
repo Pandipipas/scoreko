@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // @vitest-environment happy-dom
 import { createPinia, setActivePinia } from 'pinia';
 import { appBridge } from '@/bridge/client';
+import { LS_KEYS } from '@/shared/constants';
 import {
   defaultShortcuts,
   eventToShortcut,
@@ -98,5 +99,34 @@ describe('useShortcutSettingsStore', () => {
     } finally {
       sendMessage.mockRestore();
     }
+  });
+
+  it('migrates unversioned Alt+R resetScores to Alt+0 while preserving v2 explicit Alt+R', () => {
+    localStorage.setItem(
+      LS_KEYS.GLOBAL_SHORTCUT_SETTINGS,
+      JSON.stringify({
+        enabled: true,
+        bindings: { ...defaultShortcuts, resetScores: 'Alt+R' },
+      }),
+    );
+
+    const migrated = useShortcutSettingsStore();
+    expect(migrated.shortcuts.resetScores).toBe('Alt+0');
+    const saved = JSON.parse(localStorage.getItem(LS_KEYS.GLOBAL_SHORTCUT_SETTINGS) ?? '{}');
+    expect(saved.version).toBe(2);
+    expect(saved.bindings.resetScores).toBe('Alt+0');
+
+    setActivePinia(createPinia());
+    localStorage.setItem(
+      LS_KEYS.GLOBAL_SHORTCUT_SETTINGS,
+      JSON.stringify({
+        version: 2,
+        enabled: true,
+        bindings: { ...defaultShortcuts, resetScores: 'Alt+R' },
+      }),
+    );
+
+    const explicitV2 = useShortcutSettingsStore();
+    expect(explicitV2.shortcuts.resetScores).toBe('Alt+R');
   });
 });

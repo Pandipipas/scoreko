@@ -13,6 +13,7 @@ import type { ShortcutAction, ShortcutSettings, ShortcutSyncStatus } from '@/sha
 export type { ShortcutAction, ShortcutSettings, ShortcutSyncStatus };
 
 interface StoredShortcuts {
+  version: number;
   enabled: boolean;
   bindings: ShortcutSettings;
 }
@@ -27,6 +28,7 @@ interface ShortcutParts {
 
 const STORAGE_KEY = LS_KEYS.GLOBAL_SHORTCUT_SETTINGS;
 const SHOW_HINTS_STORAGE_KEY = LS_KEYS.SHOW_SHORTCUT_HINTS;
+const SHORTCUTS_SCHEMA_VERSION = 2;
 
 const readShowShortcutHints = (): boolean => readBooleanStorage(SHOW_HINTS_STORAGE_KEY, false);
 
@@ -36,7 +38,7 @@ export const defaultShortcuts: ShortcutSettings = {
   rightIncrement: 'Alt+2',
   rightDecrement: 'Alt+W',
   swapSides: 'Alt+S',
-  resetScores: 'Alt+R',
+  resetScores: 'Alt+0',
   clearScoreboard: 'Alt+Shift+Backspace',
   openReport: 'Alt+G',
 };
@@ -197,8 +199,13 @@ export const hasAltGrModifier = (value: string): boolean => {
   return Boolean(parsed?.ctrlKey && parsed?.altKey);
 };
 
+const persistShortcuts = (enabled: boolean, bindings: ShortcutSettings) => {
+  writeJsonStorage(STORAGE_KEY, { version: SHORTCUTS_SCHEMA_VERSION, enabled, bindings });
+};
+
 const readStoredShortcuts = (): StoredShortcuts => {
   const defaults: StoredShortcuts = {
+    version: SHORTCUTS_SCHEMA_VERSION,
     enabled: true,
     bindings: { ...defaultShortcuts },
   };
@@ -207,6 +214,8 @@ const readStoredShortcuts = (): StoredShortcuts => {
     return defaults;
   }
 
+  const storedVersion =
+    typeof parsed.version === 'number' && Number.isFinite(parsed.version) ? parsed.version : 0;
   const rawBindings =
     typeof parsed.bindings === 'object' && parsed.bindings !== null
       ? (parsed.bindings as Record<string, unknown>)
@@ -224,14 +233,21 @@ const readStoredShortcuts = (): StoredShortcuts => {
     }
   }
 
+  const enabled = parsed.enabled === undefined ? true : Boolean(parsed.enabled);
+
+  if (storedVersion < SHORTCUTS_SCHEMA_VERSION) {
+    // Alt+R collides with NVIDIA/AMD overlays on Windows
+    if (bindings.resetScores === 'Alt+R') {
+      bindings.resetScores = defaultShortcuts.resetScores;
+    }
+    persistShortcuts(enabled, bindings);
+  }
+
   return {
-    enabled: parsed.enabled === undefined ? true : Boolean(parsed.enabled),
+    version: SHORTCUTS_SCHEMA_VERSION,
+    enabled,
     bindings,
   };
-};
-
-const persistShortcuts = (enabled: boolean, bindings: ShortcutSettings) => {
-  writeJsonStorage(STORAGE_KEY, { enabled, bindings });
 };
 
 export const eventToShortcut = (event: KeyboardEvent): string => {
@@ -278,6 +294,7 @@ export const useShortcutSettingsStore = defineStore('shortcutSettings', () => {
   const syncShortcutsToBackend = async (paused = false): Promise<ShortcutSyncStatus> => {
     try {
       const status = await appBridge.sendMessage('shortcuts:sync', {
+        version: SHORTCUTS_SCHEMA_VERSION,
         enabled: shortcutsEnabled.value,
         paused,
         bindings: { ...shortcuts },
