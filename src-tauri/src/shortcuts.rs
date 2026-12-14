@@ -15,6 +15,8 @@ use crate::replicants::ReplicantStore;
 
 const CUSTOM_LEFT_PLAYER_ID: &str = "__custom_left__";
 const CUSTOM_RIGHT_PLAYER_ID: &str = "__custom_right__";
+const CURRENT_SHORTCUTS_CONFIG_VERSION: u32 = 2;
+const DEFAULT_RESET_SCORES_SHORTCUT: &str = "Alt+0";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -61,6 +63,8 @@ impl ShortcutAction {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct GlobalShortcutsConfig {
+    #[serde(default)]
+    pub version: u32,
     #[serde(default)]
     pub enabled: bool,
     #[serde(default)]
@@ -394,11 +398,43 @@ pub fn apply_scoreboard_shortcut_action(
     Ok(())
 }
 
+fn migrate_shortcuts_config(mut config: GlobalShortcutsConfig) -> (GlobalShortcutsConfig, bool) {
+    if config.version >= CURRENT_SHORTCUTS_CONFIG_VERSION {
+        return (config, false);
+    }
+
+    // Alt+R collides with NVIDIA/AMD overlays on Windows
+    if let Some(binding) = config.bindings.get_mut("resetScores") {
+        if let Ok((_, normalized)) = parse_global_shortcut_spec(binding) {
+            if normalized == "Alt+R" {
+                *binding = DEFAULT_RESET_SCORES_SHORTCUT.to_string();
+            }
+        }
+    }
+
+    config.version = CURRENT_SHORTCUTS_CONFIG_VERSION;
+    (config, true)
+}
+
+fn format_registration_error(shortcut_label: &str, raw_error: &str) -> String {
+    if raw_error
+        .to_ascii_lowercase()
+        .contains("already registered")
+    {
+        return format!(
+            "Shortcut '{}' is already in use by another application",
+            shortcut_label
+        );
+    }
+    raw_error.to_string()
+}
+
 struct ShortcutRuntimeState {
     config: GlobalShortcutsConfig,
     status: GlobalShortcutSyncStatus,
     registered_shortcuts: Vec<Shortcut>,
     shortcut_actions: HashMap<u32, ShortcutAction>,
+    has_synced: bool,
 }
 
 pub struct GlobalShortcutService {
@@ -413,10 +449,10 @@ pub struct GlobalShortcutService {
 
 impl GlobalShortcutService {
     pub fn new(replicants: Arc<ReplicantStore>, config_path: PathBuf) -> Self {
-        let loaded_config = Self::load_persisted_config(&config_path);
+        let (loaded_config, migrated) = Self::load_persisted_config(&config_path);
         let (action_tx, _) = broadcast::channel(64);
         let loaded_enabled = loaded_config.enabled;
-        Self {
+        let service = Self {
             replicants,
             config_path,
             app_handle: RwLock::new(None),
@@ -425,7 +461,7 @@ impl GlobalShortcutService {
             state: RwLock::new(ShortcutRuntimeState {
                 config: GlobalShortcutsConfig {
                     paused: false,
-                    ..loaded_config
+                    ..loaded_config.clone()
                 },
                 status: GlobalShortcutSyncStatus {
                     supported: cfg!(desktop),
@@ -436,20 +472,33 @@ impl GlobalShortcutService {
                 },
                 registered_shortcuts: Vec::new(),
                 shortcut_actions: HashMap::new(),
+                has_synced: false,
             }),
             action_tx,
+        };
+        if migrated {
+            service.persist_config(&loaded_config);
         }
+        service
     }
 
-    fn load_persisted_config(config_path: &PathBuf) -> GlobalShortcutsConfig {
+    fn load_persisted_config(config_path: &PathBuf) -> (GlobalShortcutsConfig, bool) {
         let Ok(raw) = fs::read_to_string(config_path) else {
-            return GlobalShortcutsConfig::default();
+            return (
+                GlobalShortcutsConfig {
+                    version: CURRENT_SHORTCUTS_CONFIG_VERSION,
+                    ..GlobalShortcutsConfig::default()
+                },
+                false,
+            );
         };
-        serde_json::from_str::<GlobalShortcutsConfig>(&raw).unwrap_or_default()
+        let parsed = serde_json::from_str::<GlobalShortcutsConfig>(&raw).unwrap_or_default();
+        migrate_shortcuts_config(parsed)
     }
 
     fn persist_config(&self, config: &GlobalShortcutsConfig) {
         let persisted = GlobalShortcutsConfig {
+            version: config.version.max(CURRENT_SHORTCUTS_CONFIG_VERSION),
             enabled: config.enabled,
             paused: false,
             bindings: config.bindings.clone(),
@@ -493,9 +542,21 @@ impl GlobalShortcutService {
 
     pub fn sync_config(&self, config: GlobalShortcutsConfig) -> GlobalShortcutSyncStatus {
         let _sync_guard = self.sync_lock.lock();
-        self.persist_config(&config);
-
+        let (config, _) = migrate_shortcuts_config(config);
         let app_handle_opt = self.app_handle.read().clone();
+
+        {
+            let guard = self.state.read();
+            if guard.has_synced
+                && app_handle_opt.is_some()
+                && guard.config == config
+                && guard.status.errors.is_empty()
+            {
+                return guard.status.clone();
+            }
+        }
+
+        self.persist_config(&config);
 
         let prev_shortcuts: Vec<Shortcut> = {
             let mut guard = self.state.write();
@@ -508,6 +569,7 @@ impl GlobalShortcutService {
             #[cfg(desktop)]
             {
                 let manager = handle.global_shortcut();
+                let _ = manager.unregister_all();
                 for sc in prev_shortcuts {
                     let _ = manager.unregister(sc);
                 }
@@ -563,11 +625,13 @@ impl GlobalShortcutService {
                                 registered_actions.push(action_key.clone());
                             }
                             Err(err) => {
+                                let raw = err.to_string();
+                                let message = format_registration_error(trimmed, &raw);
                                 warn!(
                                     "Failed to register global shortcut '{}' for {}: {}",
-                                    trimmed, action_key, err
+                                    trimmed, action_key, message
                                 );
-                                errors.insert(action_key.clone(), err.to_string());
+                                errors.insert(action_key.clone(), message);
                             }
                         }
                     }
@@ -600,6 +664,7 @@ impl GlobalShortcutService {
         guard.registered_shortcuts = active_shortcuts;
         guard.shortcut_actions = action_map;
         guard.status = status.clone();
+        guard.has_synced = true;
 
         if config.enabled && !config.paused {
             info!(
@@ -751,6 +816,7 @@ mod tests {
         bindings.insert("leftDecrement".to_string(), "A".to_string());
 
         let status = svc.sync_config(GlobalShortcutsConfig {
+            version: CURRENT_SHORTCUTS_CONFIG_VERSION,
             enabled: true,
             paused: false,
             bindings,
@@ -760,5 +826,66 @@ mod tests {
         assert_eq!(status.registered, vec!["leftIncrement".to_string()]);
         assert!(status.errors.contains_key("rightIncrement"));
         assert!(status.errors.contains_key("leftDecrement"));
+    }
+
+    #[test]
+    fn migrates_unversioned_alt_r_reset_scores_and_preserves_v2_explicit_binding() {
+        let (dir, replicants) = make_replicants();
+        let config_path = dir.path().join("global-shortcuts.json");
+        fs::write(
+            &config_path,
+            r#"{"enabled":true,"paused":false,"bindings":{"resetScores":"Alt+R","swapSides":"Alt+S"}}"#,
+        )
+        .unwrap();
+
+        let svc = GlobalShortcutService::new(replicants.clone(), config_path.clone());
+        let loaded = svc.get_config();
+        assert_eq!(loaded.version, CURRENT_SHORTCUTS_CONFIG_VERSION);
+        assert_eq!(
+            loaded.bindings.get("resetScores").map(String::as_str),
+            Some("Alt+0")
+        );
+        assert_eq!(
+            loaded.bindings.get("swapSides").map(String::as_str),
+            Some("Alt+S")
+        );
+
+        let persisted: GlobalShortcutsConfig =
+            serde_json::from_str(&fs::read_to_string(&config_path).unwrap()).unwrap();
+        assert_eq!(persisted.version, CURRENT_SHORTCUTS_CONFIG_VERSION);
+        assert_eq!(
+            persisted.bindings.get("resetScores").map(String::as_str),
+            Some("Alt+0")
+        );
+
+        let mut explicit_bindings = BTreeMap::new();
+        explicit_bindings.insert("resetScores".to_string(), "Alt+R".to_string());
+        let (v2_cfg, migrated) = migrate_shortcuts_config(GlobalShortcutsConfig {
+            version: CURRENT_SHORTCUTS_CONFIG_VERSION,
+            enabled: true,
+            paused: false,
+            bindings: explicit_bindings,
+        });
+        assert!(!migrated);
+        assert_eq!(
+            v2_cfg.bindings.get("resetScores").map(String::as_str),
+            Some("Alt+R")
+        );
+    }
+
+    #[test]
+    fn formats_already_registered_error_cleanly() {
+        let formatted = format_registration_error(
+            "Alt+R",
+            "HotKey already registered: HotKey { mods: Modifiers(ALT), key: KeyR, id: 65572 }",
+        );
+        assert_eq!(
+            formatted,
+            "Shortcut 'Alt+R' is already in use by another application"
+        );
+        assert_eq!(
+            format_registration_error("Alt+0", "Some other OS error"),
+            "Some other OS error"
+        );
     }
 }
