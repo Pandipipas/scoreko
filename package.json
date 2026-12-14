@@ -62,7 +62,7 @@
     "vitest": "^5.1.2",
     "vue": "^3.5.47",
     "vue-router": "^5.6.1",
-    "vue-tsc": "^3.4.0"
+    "vue-tsc": "^3.4.1"
   },
   "dependencies": {
     "country-list": "^2.4.1"
