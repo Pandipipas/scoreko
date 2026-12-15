@@ -119,8 +119,6 @@ Recommended OBS Browser Source settings:
 - Check **Shutdown source when not visible**
 - Check **Refresh browser when scene becomes active**
 
-Scoreko comes with the `opeik/runback` scoreboard theme and `opeik/commentary` commentary overlay (based on [runback](https://github.com/opeik/runback)). You can swap skins anytime from the **Graphics** tab.
-
 ---
 
 ## Where Your Data Lives
@@ -219,7 +217,7 @@ npm run app:build
 
 If something breaks mid-set or you have an idea that would save you clicks on tournament night, open an issue on [GitHub Issues](https://github.com/Pandipipas/scoreko/issues).
 
-Pull requests are always welcome too — check [CONTRIBUTING.md](CONTRIBUTING.md) for branch flow, checks, and code style, or [SECURITY.md](SECURITY.md) if you need to report a security issue privately.
+Pull requests are always welcome too — check [CONTRIBUTING.md](CONTRIBUTING.md) for branch flow, checks, and code style, [docs/OVERLAY_SKINS_GUIDE.md](docs/OVERLAY_SKINS_GUIDE.md) if you want to create an OBS overlay skin, or [SECURITY.md](SECURITY.md) if you need to report a security issue privately.
 
 ---
 
