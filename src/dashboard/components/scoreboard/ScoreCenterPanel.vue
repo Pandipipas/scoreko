@@ -3,7 +3,9 @@ import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { RouterLink } from 'vue-router';
 import { CHARACTER_GAME_KEY } from '../../composables/useCharacterGame';
 import { useConfirmDialog } from '../../composables/useConfirmDialog';
+import { useDashboardUi } from '../../composables/useDashboardUi';
 import { useNotify } from '../../composables/useNotify';
+import { useTourDemoAssets } from '../../composables/useTourDemoAssets';
 import { t } from '../../i18n';
 import { useBracketStore } from '../../stores/bracket';
 import { usePacksStore } from '../../stores/packs';
@@ -11,6 +13,7 @@ import { useScoreboardStore } from '../../stores/scoreboard';
 import { useShortcutSettingsStore } from '../../stores/shortcut-settings';
 import { MATCH_FORMAT_PRESETS, type MatchFormatPreference } from '../../util/match-format';
 import { findPackByGameName } from '../../util/scoreboard-banner';
+import { TOUR_DEMO_SCOREBOARD } from '../../util/tour-demo-data';
 import KeycapHint from '../common/KeycapHint.vue';
 
 defineOptions({ name: 'ScoreCenterPanel' });
@@ -22,6 +25,8 @@ const bracketStore = useBracketStore();
 const scoreboardStore = useScoreboardStore();
 const packRegistry = usePacksStore();
 const shortcutSettingsStore = useShortcutSettingsStore();
+const ux = useDashboardUi();
+const demoAssets = useTourDemoAssets();
 const { confirmAction } = useConfirmDialog();
 const { notifyInfo } = useNotify();
 
@@ -59,17 +64,28 @@ watch(gameMenuOpen, (open) => {
   }
 });
 
-const activeHeroUrl = computed(() =>
-  isActivePackInstalled.value && activePack.value && !heroLoadError.value
-    ? packRegistry.getLocalHeroUrl(activePack.value.id)
-    : '',
+const isTourDemo = computed(
+  () => ux.activeTourId.value === 'dashboard' && !scoreboardStore.scoreboard.game.trim(),
 );
 
-const activeLogoUrl = computed(() =>
-  isActivePackInstalled.value && activePack.value && !logoLoadError.value
+watch(isTourDemo, () => {
+  heroLoadError.value = false;
+  logoLoadError.value = false;
+});
+
+const activeHeroUrl = computed(() => {
+  if (isTourDemo.value && !heroLoadError.value) return demoAssets.heroUrl.value;
+  return isActivePackInstalled.value && activePack.value && !heroLoadError.value
+    ? packRegistry.getLocalHeroUrl(activePack.value.id)
+    : '';
+});
+
+const activeLogoUrl = computed(() => {
+  if (isTourDemo.value && !logoLoadError.value) return demoAssets.logoUrl.value;
+  return isActivePackInstalled.value && activePack.value && !logoLoadError.value
     ? packRegistry.getLocalLogoUrl(activePack.value.id)
-    : '',
-);
+    : '';
+});
 
 const installedGameOptions = computed(() =>
   packRegistry.allGameOptions.filter((option) => option.available),
@@ -82,7 +98,9 @@ const filteredGameOptions = computed(() => {
   return installedGameOptions.value.filter((option) => option.label.toLowerCase().includes(needle));
 });
 
-const activeGameName = computed(() => scoreboardStore.scoreboard.game.trim());
+const activeGameName = computed(() =>
+  isTourDemo.value ? TOUR_DEMO_SCOREBOARD.game : scoreboardStore.scoreboard.game.trim(),
+);
 
 const rosterCount = computed(
   () => characterOptions.value.length || activePack.value?.characterCount || 0,

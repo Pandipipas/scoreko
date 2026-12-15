@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { LS_KEYS } from '@/shared/constants';
 import { readStorage, writeStorage } from '@/shared/storage';
+import { useDashboardUi } from '../../composables/useDashboardUi';
 import { t } from '../../i18n';
 import { useScoreboardStore } from '../../stores/scoreboard';
 import {
@@ -10,10 +11,12 @@ import {
   type BracketSideValue,
 } from '../../util/bracket-round';
 import { detectGrandFinalStage } from '../../util/match-format';
+import { TOUR_DEMO_BRACKET } from '../../util/tour-demo-data';
 
 defineOptions({ name: 'BracketPanel' });
 
 const scoreboardStore = useScoreboardStore();
+const ux = useDashboardUi();
 
 const stageOptions = computed(() => [
   { label: t('bracketStageNone'), value: '' },
@@ -66,7 +69,24 @@ const localRound = computed(() =>
   composeBracketRound(bracketSide.value, stage.value, customText.value),
 );
 
-const liveRoundLabel = computed(() => scoreboardStore.scoreboard.round.trim());
+const isTourDemo = computed(
+  () =>
+    ux.activeTourId.value === 'dashboard' &&
+    !scoreboardStore.scoreboard.round.trim() &&
+    !bracketSide.value &&
+    !stage.value &&
+    !customText.value.trim(),
+);
+
+const displayedBracketSide = computed<BracketSideValue>(() =>
+  isTourDemo.value ? TOUR_DEMO_BRACKET.side : bracketSide.value,
+);
+
+const displayedStage = computed(() => (isTourDemo.value ? TOUR_DEMO_BRACKET.stage : stage.value));
+
+const liveRoundLabel = computed(() =>
+  isTourDemo.value ? TOUR_DEMO_BRACKET.round : scoreboardStore.scoreboard.round.trim(),
+);
 
 const applyRound = () => {
   if (!hasChanges.value) {
@@ -176,7 +196,7 @@ const resetBracketRound = () => {
           class="bracket-side-segmented__btn"
           :class="[
             `is-tone-${opt.tone}`,
-            { 'is-active': !customText.trim() && bracketSide === opt.value },
+            { 'is-active': !customText.trim() && displayedBracketSide === opt.value },
           ]"
           @click="selectBracketSide(opt.value)"
         >
@@ -185,7 +205,7 @@ const resetBracketRound = () => {
       </div>
 
       <QSelect
-        v-model="stage"
+        :model-value="displayedStage"
         :options="stageOptions"
         dense
         options-dense
@@ -198,7 +218,10 @@ const resetBracketRound = () => {
         color="primary"
         popup-content-class="glass-panel glass-dropdown"
         class="desk-field desk-field--compact"
-        @update:model-value="customText = ''"
+        @update:model-value="
+          stage = String($event ?? '');
+          customText = '';
+        "
       >
         <template #prepend>
           <QIcon name="account_tree" size="16px" />
@@ -211,7 +234,7 @@ const resetBracketRound = () => {
           :key="preset.value"
           type="button"
           class="bracket-quick-chip"
-          :class="{ 'is-active': !customText.trim() && stage === preset.value }"
+          :class="{ 'is-active': !customText.trim() && displayedStage === preset.value }"
           @click="selectQuickStage(preset)"
         >
           {{ preset.label }}

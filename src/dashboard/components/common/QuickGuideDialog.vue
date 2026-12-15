@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { useDashboardUi } from '../../composables/useDashboardUi';
 import { t } from '../../i18n';
 import { type ShortcutAction, useShortcutSettingsStore } from '../../stores/shortcut-settings';
@@ -10,6 +10,7 @@ defineOptions({ name: 'QuickGuideDialog' });
 
 const shortcutSettingsStore = useShortcutSettingsStore();
 const ux = useDashboardUi();
+const route = useRoute();
 const router = useRouter();
 
 const activeTab = ref<'shortcuts' | 'workflow' | 'tips'>('shortcuts');
@@ -25,10 +26,9 @@ const actionRows = computed<{ action: ShortcutAction; label: string }[]>(() => [
   { action: 'openReport', label: t('settingsShortcutOpenReportLabel') },
 ]);
 
-const restoreChecklistAndGoDashboard = () => {
-  ux.restoreOnboarding();
+const replayInteractiveTour = () => {
   ux.quickGuideOpen.value = false;
-  void router.push('/');
+  ux.startTourForRoute(route.path, () => router.push('/'));
 };
 
 const openShortcutSettings = () => {
@@ -162,10 +162,10 @@ const openShortcutSettings = () => {
           no-caps
           size="sm"
           color="grey-4"
-          icon="checklist"
-          :label="t('quickGuideRestoreChecklist')"
+          icon="explore"
+          :label="t('quickGuideStartTour')"
           class="subtle-action-btn"
-          @click="restoreChecklistAndGoDashboard"
+          @click="replayInteractiveTour"
         />
         <QBtn
           outline

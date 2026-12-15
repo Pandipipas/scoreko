@@ -172,7 +172,7 @@ const openAbout = () => {
         />
       </div>
 
-      <div class="sidebar-scroll-area">
+      <div class="sidebar-scroll-area" data-tour="sidebar-sections">
         <template v-for="(section, sectionIndex) in navSections" :key="section.key">
           <div v-if="!collapsed" class="sidebar-section-title">
             {{ section.title }}
@@ -253,7 +253,7 @@ const openAbout = () => {
 
         <div class="sidebar-footer-divider" />
 
-        <QList class="sidebar-list sidebar-footer-list">
+        <QList class="sidebar-list sidebar-footer-list" data-tour="sidebar-tools">
           <QItem
             clickable
             class="sidebar-item"

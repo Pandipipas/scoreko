@@ -12,6 +12,7 @@ import {
   prioritizeQuickMatches,
   type PrioritizedQuickMatch,
 } from '../../util/quick-matches';
+import { TOUR_DEMO_QUICK_MATCHES } from '../../util/tour-demo-data';
 import QuickMatchItem from './QuickMatchItem.vue';
 import ReportHistoryDialog from './ReportHistoryDialog.vue';
 
@@ -102,6 +103,18 @@ const visibleMatches = computed<PrioritizedQuickMatch[]>(() =>
   ),
 );
 
+const isTourDemo = computed(
+  () =>
+    ux.activeTourId.value === 'dashboard' &&
+    (!isTournamentAttached.value || visibleMatches.value.length === 0),
+);
+
+const displayedAttached = computed(() => isTournamentAttached.value || isTourDemo.value);
+
+const displayedMatches = computed<readonly PrioritizedQuickMatch[]>(() =>
+  isTourDemo.value ? TOUR_DEMO_QUICK_MATCHES : visibleMatches.value,
+);
+
 const newPlayableCount = computed(() => bracketStore.newPlayableMatchIds.length);
 const newStreamCount = computed(() => bracketStore.newStreamQueueSetIds.length);
 const newPlayableSet = computed(() => new Set(bracketStore.newPlayableMatchIds));
@@ -142,14 +155,14 @@ const handleRefresh = async () => {
       <div class="queue-deck__title-group">
         <span class="queue-deck__title ellipsis">{{ t('quickMatchesTitle') }}</span>
         <span
-          v-if="isTournamentAttached && activeSourceList.length > 0"
+          v-if="displayedAttached && displayedMatches.length > 0"
           class="app-chip app-chip--neutral app-chip--mono queue-deck__count"
         >
-          {{ visibleMatches.length }}
+          {{ displayedMatches.length }}
         </span>
       </div>
 
-      <div v-if="isTournamentAttached" class="queue-deck__toolbar">
+      <div v-if="displayedAttached" class="queue-deck__toolbar">
         <QBtn
           v-if="(activeTab === 'playable' ? newPlayableCount : newStreamCount) > 0"
           flat
@@ -315,7 +328,7 @@ const handleRefresh = async () => {
       </button>
     </div>
 
-    <div v-if="!isTournamentAttached" class="queue-empty">
+    <div v-if="!displayedAttached" class="queue-empty">
       <QIcon
         :name="hasAnyIntegration ? 'emoji_events' : 'link_off'"
         size="22px"
@@ -335,7 +348,7 @@ const handleRefresh = async () => {
       </template>
     </div>
 
-    <div v-else-if="activeSourceList.length === 0" class="queue-empty">
+    <div v-else-if="!isTourDemo && activeSourceList.length === 0" class="queue-empty">
       <QIcon name="hourglass_empty" size="20px" class="queue-empty__icon" />
       <span>
         {{
@@ -344,7 +357,7 @@ const handleRefresh = async () => {
       </span>
     </div>
 
-    <div v-else-if="visibleMatches.length === 0" class="queue-empty">
+    <div v-else-if="!isTourDemo && visibleMatches.length === 0" class="queue-empty">
       <span>{{ t('quickMatchesNoSearchResults') }}</span>
       <QBtn
         v-if="hasActiveFilters"
@@ -362,12 +375,12 @@ const handleRefresh = async () => {
     <div v-else class="queue-list">
       <TransitionGroup name="quick-matches">
         <QuickMatchItem
-          v-for="item in visibleMatches"
+          v-for="item in displayedMatches"
           :key="item.match.id"
           :match="item.match"
           :stream-badge="item.streamName"
           :station-badge="item.stationName"
-          :is-new="isItemNew(item.match.id)"
+          :is-new="isTourDemo ? false : isItemNew(item.match.id)"
           :availability="item.availability"
         />
       </TransitionGroup>

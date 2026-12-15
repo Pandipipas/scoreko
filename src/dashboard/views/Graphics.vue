@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useHead } from '@unhead/vue';
-import { computed, onBeforeUnmount, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import {
   GRAPHICS,
   buildGraphicUrl,
@@ -154,7 +154,6 @@ const copyUrl = async (card: GraphicCardItem) => {
   }
 
   copiedCardId.value = card.id;
-  ux.markObsConfigured();
   notifySuccess(t('graphicsCopied'));
   copyResetTimer = setTimeout(() => {
     copiedCardId.value = null;
@@ -167,7 +166,6 @@ const openUrl = (card: GraphicCardItem) => {
 };
 
 const onDragStart = (event: DragEvent, card: GraphicCardItem) => {
-  ux.markObsConfigured();
   const payload = JSON.stringify(buildObsDragPayload(origin, card.graphic));
 
   event.dataTransfer?.setData('text/uri-list', card.url);
@@ -177,10 +175,25 @@ const onDragStart = (event: DragEvent, card: GraphicCardItem) => {
   event.dataTransfer?.setDragImage?.(new Image(), 0, 0);
 };
 
+let tourTimer: ReturnType<typeof setTimeout> | null = null;
+
+onMounted(() => {
+  if (!ux.hasCompletedTour('graphics')) {
+    tourTimer = setTimeout(() => {
+      tourTimer = null;
+      ux.maybeAutoStartTour('graphics');
+    }, 350);
+  }
+});
+
 onBeforeUnmount(() => {
   if (copyResetTimer) {
     clearTimeout(copyResetTimer);
     copyResetTimer = null;
+  }
+  if (tourTimer !== null) {
+    clearTimeout(tourTimer);
+    tourTimer = null;
   }
 });
 </script>
@@ -188,7 +201,7 @@ onBeforeUnmount(() => {
 <template>
   <QPage class="app-page">
     <div class="graphics-content app-page__inner">
-      <div class="graphics-toolbar q-mb-md dashboard-stagger-1">
+      <div class="graphics-toolbar q-mb-md dashboard-stagger-1" data-tour="graphics-toolbar">
         <div class="graphics-toolbar__actions">
           <QBtn
             outline
@@ -292,6 +305,7 @@ onBeforeUnmount(() => {
           :key="card.id"
           class="col-12 col-lg-6"
           :class="`dashboard-stagger-${(index % 3) + 1}`"
+          :data-tour="`graphics-card-${card.id}`"
         >
           <GraphicOverlayCard
             :label="card.label"

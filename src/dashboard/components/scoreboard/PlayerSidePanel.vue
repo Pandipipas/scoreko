@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { computed, inject, ref, watch } from 'vue';
 import { CHARACTER_GAME_KEY } from '../../composables/useCharacterGame';
+import { useDashboardUi } from '../../composables/useDashboardUi';
 import { useNotify } from '../../composables/useNotify';
 import { usePlayerSide } from '../../composables/usePlayerSide';
+import { useTourDemoAssets } from '../../composables/useTourDemoAssets';
 import { t } from '../../i18n';
 import { useBracketStore } from '../../stores/bracket';
 import { useScoreboardStore } from '../../stores/scoreboard';
 import { useShortcutSettingsStore } from '../../stores/shortcut-settings';
 import { getFlagSvgUrl } from '../../util/flags';
 import { getSideMatchProgress, getBannerCountryCode } from '../../util/scoreboard-banner';
+import { TOUR_DEMO_SCOREBOARD } from '../../util/tour-demo-data';
 import challongeIcoUrl from '../../assets/challonge.ico';
 import startggSvgUrl from '../../assets/startgg.svg';
 import KeycapHint from '../common/KeycapHint.vue';
@@ -24,6 +27,8 @@ const props = defineProps<Props>();
 const bracketStore = useBracketStore();
 const scoreboardStore = useScoreboardStore();
 const shortcutSettingsStore = useShortcutSettingsStore();
+const ux = useDashboardUi();
+const demoAssets = useTourDemoAssets();
 const player = usePlayerSide(props.side);
 const { notifySuccess } = useNotify();
 
@@ -59,21 +64,59 @@ const {
   onRightCharacterBlur,
 } = inject(CHARACTER_GAME_KEY)!;
 
+const hasRealSideData = computed(() => {
+  const sb = scoreboardStore.scoreboard;
+  if (isLeft.value) {
+    return Boolean(
+      sb.leftPlayerId ||
+      sb.leftNameOverride ||
+      sb.leftTeamOverride ||
+      sb.leftCountryOverride ||
+      sb.leftCharacter ||
+      sb.leftScore > 0 ||
+      sb.leftBracketStatus,
+    );
+  }
+  return Boolean(
+    sb.rightPlayerId ||
+    sb.rightNameOverride ||
+    sb.rightTeamOverride ||
+    sb.rightCountryOverride ||
+    sb.rightCharacter ||
+    sb.rightScore > 0 ||
+    sb.rightBracketStatus,
+  );
+});
+
+const isTourDemo = computed(() => ux.activeTourId.value === 'dashboard' && !hasRealSideData.value);
+
 const characterOptions = computed(() =>
   isLeft.value ? leftCharacterOptions.value : rightCharacterOptions.value,
 );
 
 const characterInputValue = computed({
-  get: () => (isLeft.value ? leftCharacterInput.value : rightCharacterInput.value),
+  get: () => {
+    if (isTourDemo.value) {
+      return isLeft.value
+        ? demoAssets.leftCharacterLabel.value
+        : demoAssets.rightCharacterLabel.value;
+    }
+    return isLeft.value ? leftCharacterInput.value : rightCharacterInput.value;
+  },
   set: (v) => {
     if (isLeft.value) leftCharacterInput.value = v;
     else rightCharacterInput.value = v;
   },
 });
 
-const characterThumb = computed(() =>
-  isLeft.value ? leftCharacterThumb.value : rightCharacterThumb.value,
-);
+const characterThumb = computed(() => {
+  if (isTourDemo.value) {
+    return isLeft.value
+      ? demoAssets.leftCharacterThumb.value
+      : demoAssets.rightCharacterThumb.value;
+  }
+  return isLeft.value ? leftCharacterThumb.value : rightCharacterThumb.value;
+});
 
 const portraitError = ref(false);
 watch(characterThumb, () => {
@@ -100,16 +143,27 @@ const character = computed({
 
 const sideLabel = computed(() => t(isLeft.value ? 'scoreboardLeft' : 'scoreboardRight'));
 
-const score = computed(() =>
-  isLeft.value ? scoreboardStore.scoreboard.leftScore : scoreboardStore.scoreboard.rightScore,
-);
+const score = computed(() => {
+  if (isTourDemo.value) {
+    return isLeft.value ? TOUR_DEMO_SCOREBOARD.leftScore : TOUR_DEMO_SCOREBOARD.rightScore;
+  }
+  return isLeft.value
+    ? scoreboardStore.scoreboard.leftScore
+    : scoreboardStore.scoreboard.rightScore;
+});
 
-const opponentScore = computed(() =>
-  isLeft.value ? scoreboardStore.scoreboard.rightScore : scoreboardStore.scoreboard.leftScore,
-);
+const opponentScore = computed(() => {
+  if (isTourDemo.value) {
+    return isLeft.value ? TOUR_DEMO_SCOREBOARD.rightScore : TOUR_DEMO_SCOREBOARD.leftScore;
+  }
+  return isLeft.value
+    ? scoreboardStore.scoreboard.rightScore
+    : scoreboardStore.scoreboard.leftScore;
+});
 
 const showFormatProgress = computed(
   () =>
+    isTourDemo.value ||
     bracketStore.attached.provider !== null ||
     bracketStore.activeMatch !== null ||
     bracketStore.matchFormatPreference !== 'auto',
@@ -119,11 +173,20 @@ const matchProgress = computed(() =>
   getSideMatchProgress(
     score.value,
     opponentScore.value,
-    showFormatProgress.value ? bracketStore.activeMatchFormat.targetWins : 0,
+    isTourDemo.value
+      ? TOUR_DEMO_SCOREBOARD.targetWins
+      : showFormatProgress.value
+        ? bracketStore.activeMatchFormat.targetWins
+        : 0,
   ),
 );
 
 const bracketStatus = computed(() => {
+  if (isTourDemo.value) {
+    return isLeft.value
+      ? TOUR_DEMO_SCOREBOARD.leftBracketStatus
+      : TOUR_DEMO_SCOREBOARD.rightBracketStatus;
+  }
   const raw = isLeft.value
     ? scoreboardStore.scoreboard.leftBracketStatus
     : scoreboardStore.scoreboard.rightBracketStatus;
@@ -131,7 +194,11 @@ const bracketStatus = computed(() => {
 });
 
 const resolvedCountryCode = computed(() =>
-  getBannerCountryCode(player.countryOverride.value, player.selectedPlayer.value?.country),
+  isTourDemo.value
+    ? isLeft.value
+      ? TOUR_DEMO_SCOREBOARD.leftCountry
+      : TOUR_DEMO_SCOREBOARD.rightCountry
+    : getBannerCountryCode(player.countryOverride.value, player.selectedPlayer.value?.country),
 );
 
 const selectedFlagUrl = computed(() =>
@@ -142,28 +209,31 @@ const hasUnsavedLocalChanges = computed(
   () => player.showsNameSave.value || player.teamChanged.value || player.countryChanged.value,
 );
 
-const hasSideData = computed(() => {
-  const sb = scoreboardStore.scoreboard;
-  if (isLeft.value) {
-    return Boolean(
-      sb.leftPlayerId ||
-      sb.leftNameOverride ||
-      sb.leftTeamOverride ||
-      sb.leftCountryOverride ||
-      sb.leftCharacter ||
-      sb.leftScore > 0 ||
-      sb.leftBracketStatus,
-    );
-  }
-  return Boolean(
-    sb.rightPlayerId ||
-    sb.rightNameOverride ||
-    sb.rightTeamOverride ||
-    sb.rightCountryOverride ||
-    sb.rightCharacter ||
-    sb.rightScore > 0 ||
-    sb.rightBracketStatus,
-  );
+const hasSideData = computed(() => hasRealSideData.value);
+
+const displayedPlayerModel = computed(() => {
+  if (!isTourDemo.value) return player.playerId.value;
+  return isLeft.value ? TOUR_DEMO_SCOREBOARD.leftPlayer : TOUR_DEMO_SCOREBOARD.rightPlayer;
+});
+
+const displayedCharacterModel = computed(() => {
+  if (!isTourDemo.value) return character.value;
+  return isLeft.value ? demoAssets.leftCharacterLabel.value : demoAssets.rightCharacterLabel.value;
+});
+
+const displayedPlayerInput = computed(() => {
+  if (!isTourDemo.value) return player.inputValue.value;
+  return isLeft.value ? TOUR_DEMO_SCOREBOARD.leftPlayer : TOUR_DEMO_SCOREBOARD.rightPlayer;
+});
+
+const displayedTeam = computed(() => {
+  if (!isTourDemo.value) return player.teamOverride.value;
+  return isLeft.value ? TOUR_DEMO_SCOREBOARD.leftTeam : TOUR_DEMO_SCOREBOARD.rightTeam;
+});
+
+const displayedCountry = computed(() => {
+  if (!isTourDemo.value) return player.countryOverride.value;
+  return isLeft.value ? TOUR_DEMO_SCOREBOARD.leftCountry : TOUR_DEMO_SCOREBOARD.rightCountry;
 });
 
 const adjustScore = (delta: number) => {
@@ -232,8 +302,8 @@ const handleSaveLocalChanges = () => {
 
     <div class="player-deck__fields">
       <QSelect
-        v-model="player.playerId.value"
-        v-model:input-value="player.inputValue.value"
+        :model-value="displayedPlayerModel"
+        :input-value="displayedPlayerInput"
         :options="player.playerOptions.value"
         :label="t('scoreboardLabelPlayer')"
         outlined
@@ -251,6 +321,7 @@ const handleSaveLocalChanges = () => {
         @filter="player.onFilter"
         @focus="player.onFocus"
         @blur="player.onBlur"
+        @update:input-value="player.inputValue.value = $event"
         @update:model-value="player.onSelect"
       >
         <template #prepend>
@@ -299,7 +370,7 @@ const handleSaveLocalChanges = () => {
 
       <div class="player-deck__meta-row">
         <QInput
-          v-model="player.teamOverride.value"
+          :model-value="displayedTeam"
           :label="t('scoreboardLabelTeam')"
           :placeholder="t('scoreboardTeamHint')"
           outlined
@@ -307,6 +378,7 @@ const handleSaveLocalChanges = () => {
           debounce="300"
           color="primary"
           class="desk-field"
+          @update:model-value="player.teamOverride.value = String($event ?? '')"
         >
           <template #prepend>
             <QIcon name="groups" size="17px" />
@@ -314,8 +386,8 @@ const handleSaveLocalChanges = () => {
         </QInput>
 
         <QSelect
-          v-model="player.countryOverride.value"
-          v-model:input-value="player.countryInput.value"
+          :model-value="displayedCountry"
+          :input-value="player.countryInput.value"
           :options="player.filteredCountryOptions.value"
           option-value="value"
           option-label="label"
@@ -335,6 +407,8 @@ const handleSaveLocalChanges = () => {
           @filter="player.onCountryFilter"
           @focus="player.onCountryFocus"
           @blur="player.onCountryBlur"
+          @update:input-value="player.countryInput.value = $event"
+          @update:model-value="player.countryOverride.value = String($event ?? '')"
         >
           <template #prepend>
             <img
@@ -388,8 +462,8 @@ const handleSaveLocalChanges = () => {
         </div>
 
         <QSelect
-          v-model="character"
-          v-model:input-value="characterInputValue"
+          :model-value="displayedCharacterModel"
+          :input-value="characterInputValue"
           :options="characterOptions"
           option-value="value"
           option-label="label"
@@ -406,10 +480,12 @@ const handleSaveLocalChanges = () => {
           color="primary"
           popup-content-class="glass-panel glass-dropdown"
           class="desk-field player-deck__character-select"
-          :disable="!scoreboardStore.scoreboard.game"
+          :disable="!scoreboardStore.scoreboard.game && !isTourDemo"
           @filter="onCharacterFilter"
           @focus="onCharacterFocus"
           @blur="onCharacterBlur"
+          @update:input-value="characterInputValue = $event"
+          @update:model-value="character = String($event ?? '')"
         >
           <template #before-options>
             <div class="text-caption text-grey-5 q-pa-sm text-center">

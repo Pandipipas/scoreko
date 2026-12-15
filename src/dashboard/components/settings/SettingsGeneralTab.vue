@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { getCountryOptions, resolveCountryCode } from '@/shared/countries';
 import { useDashboardUi } from '../../composables/useDashboardUi';
+import { useNotify } from '../../composables/useNotify';
 import type { Locale } from '../../i18n';
 import { locale, setLocale, t } from '../../i18n';
 import { useBracketStore } from '../../stores/bracket';
 import { useGraphicsSettingsStore } from '../../stores/graphics-settings';
 import { usePlayerHistoryStore } from '../../stores/player-history';
 import { getFlagSvgUrl } from '../../util/flags';
+import { ALL_TOUR_IDS } from '../../util/onboarding-tour';
 import { playQueueChime } from '../../util/sound-alert';
 
 defineOptions({ name: 'SettingsGeneralTab' });
@@ -16,6 +19,9 @@ const graphicsSettingsStore = useGraphicsSettingsStore();
 const bracketStore = useBracketStore();
 const playerHistoryStore = usePlayerHistoryStore();
 const ux = useDashboardUi();
+const route = useRoute();
+const router = useRouter();
+const { notifyInfo } = useNotify();
 
 onMounted(() => {
   void playerHistoryStore.loadSummary();
@@ -58,6 +64,15 @@ const filterCountryOptions = (val: string, update: (cb: () => void) => void) => 
         )
       : defaultCountryOptions.value;
   });
+};
+const startContextualTour = () => {
+  ux.closeSettings();
+  ux.startTourForRoute(route.path, () => router.push('/'));
+};
+
+const handleResetAllTours = () => {
+  ux.resetAllTours();
+  notifyInfo(t('tourResetDoneToast'));
 };
 </script>
 
@@ -216,28 +231,41 @@ const filterCountryOptions = (val: string, update: (cb: () => void) => void) => 
           <div class="row items-center q-gutter-md">
             <div class="col">
               <div class="text-body2 text-weight-medium">
-                {{ t('settingsDataOnboardingLabel') }}
+                {{ t('settingsDataTourLabel') }}
               </div>
               <div class="text-caption text-grey-6">
-                {{ t('settingsDataOnboardingHint') }}
+                {{
+                  t('settingsDataTourHint', {
+                    done: ux.completedTours.value.length,
+                    total: ALL_TOUR_IDS.length,
+                  })
+                }}
               </div>
             </div>
-            <div class="col-auto">
+            <div class="col-auto row items-center q-gutter-xs">
               <QBtn
-                v-if="ux.onboardingDismissed.value"
                 flat
                 dense
                 no-caps
                 size="sm"
                 color="primary"
+                icon="explore"
+                class="subtle-action-btn"
+                :label="t('settingsDataTourStart')"
+                @click="startContextualTour"
+              />
+              <QBtn
+                v-if="ux.completedTours.value.length > 0"
+                flat
+                dense
+                no-caps
+                size="sm"
+                color="grey-4"
                 icon="restart_alt"
                 class="subtle-action-btn"
-                :label="t('settingsDataOnboardingRestore')"
-                @click="ux.restoreOnboarding()"
+                :label="t('settingsDataTourReset')"
+                @click="handleResetAllTours"
               />
-              <span v-else class="app-chip app-chip--positive">
-                {{ t('settingsDataOnboardingVisible') }}
-              </span>
             </div>
           </div>
         </div>

@@ -344,7 +344,7 @@ const columns = computed<QTableColumn<PlayerRow>[]>(() => [
       @row-click="onRowClick"
     >
       <template #top>
-        <div class="column full-width q-gutter-y-sm">
+        <div class="column full-width q-gutter-y-sm" data-tour="players-toolbar">
           <div class="row items-center full-width wrap q-gutter-y-sm" style="gap: 10px">
             <QBtn
               unelevated
