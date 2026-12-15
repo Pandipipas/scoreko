@@ -7,3 +7,8 @@ export {
   type ScoreChangeDirection,
   type ScoreboardOverlayOptions,
 } from './composables/useScoreboardOverlay';
+export {
+  formatTwitterHandle,
+  useCommentaryOverlay,
+  type CommentaryOverlayOptions,
+} from './composables/useCommentaryOverlay';
