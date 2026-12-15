@@ -884,10 +884,10 @@ export default {
     'Set the round text shown on your stream overlay (like Pools, Top 8, or Grand Final), pick Winners or Losers side, or type any custom label.',
   tourDashboardBracketTitle: 'Round & Bracket Label',
   tourDashboardCenterDesc:
-    'Pick which game you\'re streaming, choose the set format (like Best of 3 or Best of 5), swap player sides in one click, reset scores to 0–0, or clear the scoreboard for the next match.',
+    "Pick which game you're streaming, choose the set format (like Best of 3 or Best of 5), swap player sides in one click, reset scores to 0–0, or clear the scoreboard for the next match.",
   tourDashboardCenterTitle: 'Match & Score Controls',
   tourDashboardCommentaryDesc:
-    'Type your commentators\' names and social handles (like @handle) to show them on the commentary overlay in OBS, with quick buttons to swap or clear them.',
+    "Type your commentators' names and social handles (like @handle) to show them on the commentary overlay in OBS, with quick buttons to swap or clear them.",
   tourDashboardCommentaryTitle: 'Commentary Booth',
   tourDashboardNavSectionsDesc:
     'Switch between the Scoreboard, Tournament Hub (start.gg / Challonge), OBS Overlays, Game Packs (character art), and saved Players. Each section opens its own quick tour the first time you visit.',
@@ -902,11 +902,11 @@ export default {
     'Once you connect a tournament in Tournament Hub, upcoming matches appear right here so you can load players onto the scoreboard in one click without typing them manually.',
   tourDashboardQuickMatchesTitle: 'Quick Matches',
   tourDashboardWelcomeDesc:
-    'Scoreko controls your live match scoreboard and sends it straight to OBS. Here\'s a quick tour of the main panel — we\'re showing a sample match while the tour runs so nothing gets overwritten.',
+    "Scoreko controls your live match scoreboard and sends it straight to OBS. Here's a quick tour of the main panel — we're showing a sample match while the tour runs so nothing gets overwritten.",
   tourDashboardWelcomeTitle: 'Welcome to Scoreko',
   tourFinish: 'Finish',
   tourGraphicsCommentaryDesc:
-    'Pick a style for your commentators\' lower-third and add it to OBS the same way so caster names and handles update live from the Dashboard.',
+    "Pick a style for your commentators' lower-third and add it to OBS the same way so caster names and handles update live from the Dashboard.",
   tourGraphicsCommentaryTitle: 'Commentary Overlay',
   tourGraphicsScoreboardDesc:
     'Pick how your live scoreboard looks on stream. Use "Drag into OBS" or "Copy URL" to add it in OBS as a 1920x1080 Browser Source — it updates automatically whenever you change scores.',
@@ -925,7 +925,7 @@ export default {
     'See how many game packs you have installed and how much disk space they use, refresh the catalog for new games, or verify files if any portrait looks missing.',
   tourPacksSummaryTitle: 'Installed Packs & Updates',
   tourPlayersSummaryDesc:
-    'Scoreko saves player profiles so you don\'t have to retype tags, teams, or flags every event. Here you can see your saved players, temporary tournament entries, and linked accounts.',
+    "Scoreko saves player profiles so you don't have to retype tags, teams, or flags every event. Here you can see your saved players, temporary tournament entries, and linked accounts.",
   tourPlayersSummaryTitle: 'Player Library Summary',
   tourPlayersTableDesc:
     'Click any player to edit their profile, team, country, or match history. You can also select multiple players at once to assign a team or country, merge duplicates, or save temporary players.',
