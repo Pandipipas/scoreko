@@ -64,6 +64,12 @@ It ships as a standalone desktop app for **Windows** and **Linux**, runs its own
 </details>
 
 <details>
+  <summary><b>Bracket Tree</b></summary>
+  <br />
+  <img src="docs/assets/screenshots/bracket-tree.png" alt="Bracket Tree" width="100%">
+</details>
+
+<details>
   <summary><b>Graphics & Safe Preview</b></summary>
   <br />
   <img src="docs/assets/screenshots/graphics.png" alt="Graphics" width="100%">
@@ -79,6 +85,12 @@ It ships as a standalone desktop app for **Windows** and **Linux**, runs its own
   <summary><b>Players</b></summary>
   <br />
   <img src="docs/assets/screenshots/players.png" alt="Players" width="100%">
+</details>
+
+<details>
+  <summary><b>Player Profile & Match History</b></summary>
+  <br />
+  <img src="docs/assets/screenshots/player-profile.png" alt="Player Profile & Match History" width="100%">
 </details>
 
 <details>
