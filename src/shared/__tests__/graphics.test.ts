@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import commentaryEntrySource from '../../graphics/commentary/main.vue?raw';
+import scoreboardEntrySource from '../../graphics/scoreboard/main.vue?raw';
+import { commentarySkins } from '../commentary-skins';
 import { GRAPHICS, buildGraphicUrl, calculatePreviewLayout, type GraphicConfig } from '../graphics';
+import { SKIN_ID_PATTERN, type OverlaySkinMeta } from '../overlay-skins';
+import { scoreboardSkins } from '../scoreboard-skins';
+
+const scoreboardSkinFiles = import.meta.glob('../../graphics/scoreboard/skins/*/main.vue');
+const commentarySkinFiles = import.meta.glob('../../graphics/commentary/skins/*/main.vue');
 
 describe('graphics utilities', () => {
   const scoreboard = GRAPHICS[0]!;
@@ -61,5 +69,31 @@ describe('graphics utilities', () => {
     expect(layout.containerHeight).toBe(338);
     expect(layout.translateX).toBe(0);
     expect(layout.translateY).toBe(0);
+  });
+
+  it('keeps scoreboard and commentary skin registries in sync with overlay entrypoints', () => {
+    const checkRegistry = (
+      type: 'scoreboard' | 'commentary',
+      skins: readonly OverlaySkinMeta[],
+      entrySource: string,
+      skinFiles: Record<string, unknown>,
+    ) => {
+      const seenIds = new Set<string>();
+
+      expect(skins.length).toBeGreaterThan(0);
+
+      for (const skin of skins) {
+        expect(skin.id).toMatch(SKIN_ID_PATTERN);
+        expect(skin.name.trim().length).toBeGreaterThan(0);
+        expect(seenIds.has(skin.id)).toBe(false);
+        seenIds.add(skin.id);
+
+        expect(skinFiles[`../../graphics/${type}/skins/${skin.id}/main.vue`]).toBeDefined();
+        expect(entrySource).toContain(`./skins/${skin.id}/main.vue`);
+      }
+    };
+
+    checkRegistry('scoreboard', scoreboardSkins, scoreboardEntrySource, scoreboardSkinFiles);
+    checkRegistry('commentary', commentarySkins, commentaryEntrySource, commentarySkinFiles);
   });
 });

@@ -1,1 +1,10 @@
-export const commentarySkins = [{ id: 'opeik-commentary', name: 'opeik/commentary' }];
+import type { OverlaySkinMeta } from './overlay-skins';
+
+export const commentarySkins: readonly OverlaySkinMeta[] = [
+  {
+    id: 'opeik-commentary',
+    name: 'opeik/commentary',
+    author: 'opeik',
+    description: 'Classic runback-inspired commentary lower-third',
+  },
+];

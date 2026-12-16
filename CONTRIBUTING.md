@@ -35,6 +35,10 @@ cargo test --manifest-path src-tauri/Cargo.toml
 | `schemas/`                   | JSON schemas for the persisted replicants (TypeScript types live in `src/types/schemas/`) |
 | `static/`                    | Assets bundled with the desktop app (icons, update and changelog windows)                 |
 
+## Creating overlay skins
+
+Want to contribute a new OBS Scoreboard or Commentary skin? Read the [Overlay Skins Guide](docs/OVERLAY_SKINS_GUIDE.md) for the folder structure, shared composables, preview workflow, and broadcast-safe checklist.
+
 ## Commits and pull requests
 
 Commit messages follow Conventional Commits (`<type>(<scope>): <short imperative description>`, max 72 chars, no trailing period): `feat`, `fix`, `ui`, `refactor`, `perf`, `style`, `docs`, `test`, `build`, `ci`, `chore`. You can enable the commit template with `git config commit.template .gitmessage`.
