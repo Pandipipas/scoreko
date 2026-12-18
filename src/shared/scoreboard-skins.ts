@@ -7,4 +7,10 @@ export const scoreboardSkins: readonly OverlaySkinMeta[] = [
     author: 'opeik',
     description: 'Classic runback-inspired fighting game scoreboard',
   },
+  {
+    id: 'scoreko',
+    name: 'Scoreko',
+    author: 'Scoreko',
+    description: 'Modern dark esports broadcast scoreboard with Scoreko accents',
+  },
 ];
