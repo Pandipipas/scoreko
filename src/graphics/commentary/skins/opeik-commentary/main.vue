@@ -172,12 +172,13 @@ const fitRightTwitter = () => fit('rightTwitter');
   top: 45px;
   height: 50px;
   width: 260px;
-  line-height: 50px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   font-family: 'Bebas Neue Bold', 'Rounded Mplus Bold', var(--font-mono, monospace), sans-serif;
   text-align: center;
   overflow: hidden;
   white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
 .twitter-text-wrapper {
@@ -185,12 +186,13 @@ const fitRightTwitter = () => fit('rightTwitter');
   top: 0px;
   height: 40px;
   width: 260px;
-  line-height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   font-family: 'Bebas Neue Regular', 'Rounded Mplus Bold', var(--font-mono, monospace), sans-serif;
   text-align: center;
   overflow: hidden;
   white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
 #p1-name-text-wrapper {
@@ -211,8 +213,8 @@ const fitRightTwitter = () => fit('rightTwitter');
 
 .fit-text-box {
   display: inline-block;
-  width: max-content;
   max-width: 100%;
+  line-height: 1.15;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -223,9 +225,7 @@ const fitRightTwitter = () => fit('rightTwitter');
   font-size: inherit;
   white-space: nowrap;
   display: inline-block;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  vertical-align: top;
 }
 
 .twitter-text {
@@ -233,9 +233,7 @@ const fitRightTwitter = () => fit('rightTwitter');
   font-size: inherit;
   white-space: nowrap;
   display: inline-block;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  vertical-align: top;
 }
 
 .text-fade-enter-active,
