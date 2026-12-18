@@ -5,6 +5,7 @@ import { createSkinLoader } from '../shared';
 
 const skins: Record<string, Component> = {
   'opeik-commentary': createSkinLoader(() => import('./skins/opeik-commentary/main.vue')),
+  scoreko: createSkinLoader(() => import('./skins/scoreko/main.vue')),
 };
 </script>
 
