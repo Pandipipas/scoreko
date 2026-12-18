@@ -7,4 +7,10 @@ export const commentarySkins: readonly OverlaySkinMeta[] = [
     author: 'opeik',
     description: 'Classic runback-inspired commentary lower-third',
   },
+  {
+    id: 'scoreko',
+    name: 'Scoreko',
+    author: 'Scoreko',
+    description: 'Modern dark esports broadcast commentary lower-third',
+  },
 ];
