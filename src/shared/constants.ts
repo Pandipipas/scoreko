@@ -1,5 +1,10 @@
 export const DEFAULT_TOURNAMENT_TTL_SEC = 12 * 60 * 60;
 
+export const CUSTOM_LEFT_PLAYER_ID = '__custom_left_player__';
+export const CUSTOM_RIGHT_PLAYER_ID = '__custom_right_player__';
+export const CUSTOM_LEFT_PARTNER_ID = '__custom_left_partner__';
+export const CUSTOM_RIGHT_PARTNER_ID = '__custom_right_partner__';
+
 export const LS_KEYS = {
   SCOREBOARD: 'app.scoreboard',
   PLAYERS: 'app.players',

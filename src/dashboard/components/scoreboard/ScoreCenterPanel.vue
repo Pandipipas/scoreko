@@ -11,6 +11,8 @@ import { useBracketStore } from '../../stores/bracket';
 import { usePacksStore } from '../../stores/packs';
 import { useScoreboardStore } from '../../stores/scoreboard';
 import { useShortcutSettingsStore } from '../../stores/shortcut-settings';
+import { resolvePackFormat } from '@/shared/packs';
+import type { PackRegistryEntry } from '@/types/packs';
 import { MATCH_FORMAT_PRESETS, type MatchFormatPreference } from '../../util/match-format';
 import { findPackByGameName } from '../../util/scoreboard-banner';
 import { TOUR_DEMO_SCOREBOARD } from '../../util/tour-demo-data';
@@ -30,7 +32,7 @@ const demoAssets = useTourDemoAssets();
 const { confirmAction } = useConfirmDialog();
 const { notifyInfo } = useNotify();
 
-const { characterOptions } = inject(CHARACTER_GAME_KEY)!;
+const { characterOptions, assistOptions, assistLabel } = inject(CHARACTER_GAME_KEY)!;
 
 const gameMenuOpen = ref(false);
 const gameSearchQuery = ref('');
@@ -87,8 +89,41 @@ const activeLogoUrl = computed(() => {
     : '';
 });
 
+const getOptionRosterMeta = (entry: PackRegistryEntry): string => {
+  const parts: string[] = [];
+  if (entry.assistCount && entry.assistCount > 0) {
+    const label = packRegistry.resolveLocalizedAssistLabel(entry.assistLabel);
+    parts.push(
+      t('scoreboardRosterCountWithAssists', {
+        count: entry.characterCount,
+        assists: entry.assistCount,
+        role: label.plural,
+      }),
+    );
+  } else {
+    parts.push(t('scoreboardRosterCount', { count: entry.characterCount }));
+  }
+
+  const fmt = resolvePackFormat(entry.format);
+  if (fmt.charactersPerSide > 1) {
+    parts.push(t('packsFormatTagBadge', { count: fmt.charactersPerSide }));
+    if (fmt.maxPlayersPerSide > 1) {
+      parts.push(t('packsFormatDuoSuffix'));
+    }
+  }
+  return parts.join(' · ');
+};
+
 const installedGameOptions = computed(() =>
-  packRegistry.allGameOptions.filter((option) => option.available),
+  packRegistry.allGameOptions
+    .filter((option) => option.available)
+    .map((option) => ({
+      ...option,
+      rosterMeta: getOptionRosterMeta(option.registryEntry),
+      logoUrl: optionLogoErrors.value[option.registryEntry.id]
+        ? ''
+        : packRegistry.getLocalLogoUrl(option.registryEntry.id),
+    })),
 );
 
 const filteredGameOptions = computed(() => {
@@ -106,6 +141,21 @@ const rosterCount = computed(
   () => characterOptions.value.length || activePack.value?.characterCount || 0,
 );
 
+const activeAssistCount = computed(
+  () => assistOptions.value.length || activePack.value?.assistCount || 0,
+);
+
+const activeRosterSummary = computed(() => {
+  if (activeAssistCount.value > 0) {
+    return t('scoreboardRosterCountWithAssists', {
+      count: rosterCount.value,
+      assists: activeAssistCount.value,
+      role: assistLabel.value.plural,
+    });
+  }
+  return t('scoreboardRosterCount', { count: rosterCount.value });
+});
+
 const selectGameFromMenu = (gameName: string) => {
   scoreboardStore.updateGame(gameName);
   gameMenuOpen.value = false;
@@ -114,9 +164,6 @@ const selectGameFromMenu = (gameName: string) => {
 const clearSelectedGame = () => {
   scoreboardStore.updateGame('');
 };
-
-const getOptionLogoUrl = (packId: string) =>
-  optionLogoErrors.value[packId] ? '' : packRegistry.getLocalLogoUrl(packId);
 
 const markOptionLogoError = (packId: string) => {
   optionLogoErrors.value = { ...optionLogoErrors.value, [packId]: true };
@@ -166,6 +213,10 @@ const isAnythingFilled = computed(() => {
     bracketStore.activeMatch ||
     sb.leftCharacter ||
     sb.rightCharacter ||
+    sb.leftSecondaryCharacters.some(Boolean) ||
+    sb.rightSecondaryCharacters.some(Boolean) ||
+    sb.leftAssist ||
+    sb.rightAssist ||
     sb.leftScore ||
     sb.rightScore ||
     sb.leftPlayerId ||
@@ -176,6 +227,14 @@ const isAnythingFilled = computed(() => {
     sb.rightTeamOverride ||
     sb.leftCountryOverride ||
     sb.rightCountryOverride ||
+    sb.leftPartner.playerId ||
+    sb.leftPartner.nameOverride ||
+    sb.leftPartner.teamOverride ||
+    sb.leftPartner.countryOverride ||
+    sb.rightPartner.playerId ||
+    sb.rightPartner.nameOverride ||
+    sb.rightPartner.teamOverride ||
+    sb.rightPartner.countryOverride ||
     sb.leftBracketStatus ||
     sb.rightBracketStatus,
   );
@@ -235,7 +294,7 @@ const handleClear = async () => {
         v-if="activeGameName && rosterCount > 0"
         class="app-chip app-chip--neutral app-chip--mono"
       >
-        {{ t('scoreboardRosterCount', { count: rosterCount }) }}
+        {{ activeRosterSummary }}
       </span>
     </div>
 
@@ -344,8 +403,8 @@ const handleClear = async () => {
               >
                 <QItemSection avatar class="game-option__avatar">
                   <img
-                    v-if="getOptionLogoUrl(option.registryEntry.id)"
-                    :src="getOptionLogoUrl(option.registryEntry.id)"
+                    v-if="option.logoUrl"
+                    :src="option.logoUrl"
                     alt=""
                     loading="lazy"
                     decoding="async"
@@ -363,7 +422,7 @@ const handleClear = async () => {
                 <QItemSection>
                   <QItemLabel class="ellipsis game-option__name">{{ option.label }}</QItemLabel>
                   <QItemLabel caption class="game-option__meta">
-                    {{ t('scoreboardRosterCount', { count: option.registryEntry.characterCount }) }}
+                    {{ option.rosterMeta }}
                   </QItemLabel>
                 </QItemSection>
                 <QItemSection v-if="option.value === activeGameName" side>

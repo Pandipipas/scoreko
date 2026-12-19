@@ -15,6 +15,8 @@ use crate::replicants::ReplicantStore;
 
 const CUSTOM_LEFT_PLAYER_ID: &str = "__custom_left__";
 const CUSTOM_RIGHT_PLAYER_ID: &str = "__custom_right__";
+const CUSTOM_LEFT_PARTNER_ID: &str = "__custom_left_partner__";
+const CUSTOM_RIGHT_PARTNER_ID: &str = "__custom_right_partner__";
 const CURRENT_SHORTCUTS_CONFIG_VERSION: u32 = 2;
 const DEFAULT_RESET_SCORES_SHORTCUT: &str = "Alt+0";
 
@@ -278,6 +280,15 @@ fn take_string(obj: &serde_json::Map<String, Value>, key: &str) -> String {
         .to_string()
 }
 
+fn empty_partner_value() -> Value {
+    json!({
+        "playerId": "",
+        "nameOverride": "",
+        "teamOverride": "",
+        "countryOverride": ""
+    })
+}
+
 // mutate replicants directly so overlays update even when the window is minimized
 pub fn apply_scoreboard_shortcut_action(
     replicants: &ReplicantStore,
@@ -331,6 +342,7 @@ pub fn apply_scoreboard_shortcut_action(
                         ("leftTeamOverride", "rightTeamOverride"),
                         ("leftCountryOverride", "rightCountryOverride"),
                         ("leftCharacter", "rightCharacter"),
+                        ("leftAssist", "rightAssist"),
                         ("leftBracketStatus", "rightBracketStatus"),
                     ];
 
@@ -348,6 +360,56 @@ pub fn apply_scoreboard_shortcut_action(
                         obj.insert(left_key.to_string(), json!(right_val));
                         obj.insert(right_key.to_string(), json!(left_val));
                     }
+
+                    let left_sec = obj
+                        .get("leftSecondaryCharacters")
+                        .filter(|v| v.is_array())
+                        .cloned()
+                        .unwrap_or_else(|| json!([]));
+                    let right_sec = obj
+                        .get("rightSecondaryCharacters")
+                        .filter(|v| v.is_array())
+                        .cloned()
+                        .unwrap_or_else(|| json!([]));
+                    obj.insert("leftSecondaryCharacters".to_string(), right_sec);
+                    obj.insert("rightSecondaryCharacters".to_string(), left_sec);
+
+                    let left_duo = obj
+                        .get("leftDuoEnabled")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    let right_duo = obj
+                        .get("rightDuoEnabled")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    obj.insert("leftDuoEnabled".to_string(), json!(right_duo));
+                    obj.insert("rightDuoEnabled".to_string(), json!(left_duo));
+
+                    let mut next_left_partner = obj
+                        .get("rightPartner")
+                        .filter(|v| v.is_object())
+                        .cloned()
+                        .unwrap_or_else(empty_partner_value);
+                    let mut next_right_partner = obj
+                        .get("leftPartner")
+                        .filter(|v| v.is_object())
+                        .cloned()
+                        .unwrap_or_else(empty_partner_value);
+                    if let Some(p) = next_left_partner.as_object_mut() {
+                        if p.get("playerId").and_then(Value::as_str)
+                            == Some(CUSTOM_RIGHT_PARTNER_ID)
+                        {
+                            p.insert("playerId".to_string(), json!(CUSTOM_LEFT_PARTNER_ID));
+                        }
+                    }
+                    if let Some(p) = next_right_partner.as_object_mut() {
+                        if p.get("playerId").and_then(Value::as_str) == Some(CUSTOM_LEFT_PARTNER_ID)
+                        {
+                            p.insert("playerId".to_string(), json!(CUSTOM_RIGHT_PARTNER_ID));
+                        }
+                    }
+                    obj.insert("leftPartner".to_string(), next_left_partner);
+                    obj.insert("rightPartner".to_string(), next_right_partner);
                 }
                 ShortcutAction::ResetScores => {
                     obj.insert("leftScore".to_string(), json!(0));
@@ -365,12 +427,19 @@ pub fn apply_scoreboard_shortcut_action(
                         "rightCountryOverride",
                         "leftCharacter",
                         "rightCharacter",
+                        "leftAssist",
+                        "rightAssist",
                         "leftBracketStatus",
                         "rightBracketStatus",
                         "round",
                     ] {
                         obj.insert(key.to_string(), json!(""));
                     }
+                    let empty_partner = empty_partner_value();
+                    obj.insert("leftSecondaryCharacters".to_string(), json!([]));
+                    obj.insert("rightSecondaryCharacters".to_string(), json!([]));
+                    obj.insert("leftPartner".to_string(), empty_partner.clone());
+                    obj.insert("rightPartner".to_string(), empty_partner);
                     obj.insert("leftScore".to_string(), json!(0));
                     obj.insert("rightScore".to_string(), json!(0));
                 }
@@ -763,6 +832,24 @@ mod tests {
                     "rightCountryOverride": "",
                     "leftCharacter": "Ryu",
                     "rightCharacter": "Ken",
+                    "leftSecondaryCharacters": ["Akuma"],
+                    "rightSecondaryCharacters": ["Luke"],
+                    "leftAssist": "sub-zero",
+                    "rightAssist": "kung-lao",
+                    "leftDuoEnabled": true,
+                    "rightDuoEnabled": false,
+                    "leftPartner": {
+                        "playerId": "__custom_left_partner__",
+                        "nameOverride": "PartnerA",
+                        "teamOverride": "T1",
+                        "countryOverride": "ES"
+                    },
+                    "rightPartner": {
+                        "playerId": "",
+                        "nameOverride": "",
+                        "teamOverride": "",
+                        "countryOverride": ""
+                    },
                     "leftScore": 1,
                     "rightScore": 2,
                     "round": "Winners Final",
@@ -790,6 +877,14 @@ mod tests {
         assert_eq!(sb["rightNameOverride"], "Alpha");
         assert_eq!(sb["leftCharacter"], "Ken");
         assert_eq!(sb["rightCharacter"], "Ryu");
+        assert_eq!(sb["leftSecondaryCharacters"], json!(["Luke"]));
+        assert_eq!(sb["rightSecondaryCharacters"], json!(["Akuma"]));
+        assert_eq!(sb["leftAssist"], "kung-lao");
+        assert_eq!(sb["rightAssist"], "sub-zero");
+        assert_eq!(sb["leftDuoEnabled"], false);
+        assert_eq!(sb["rightDuoEnabled"], true);
+        assert_eq!(sb["rightPartner"]["playerId"], "__custom_right_partner__");
+        assert_eq!(sb["rightPartner"]["nameOverride"], "PartnerA");
         assert_eq!(sb["leftBracketStatus"], "L");
         assert_eq!(sb["rightBracketStatus"], "W");
 
@@ -803,6 +898,12 @@ mod tests {
         let sb = replicants.get("scoreboard").unwrap();
         assert_eq!(sb["leftPlayerId"], "");
         assert_eq!(sb["rightPlayerId"], "");
+        assert_eq!(sb["leftAssist"], "");
+        assert_eq!(sb["rightAssist"], "");
+        assert_eq!(sb["leftSecondaryCharacters"], json!([]));
+        assert_eq!(sb["rightSecondaryCharacters"], json!([]));
+        assert_eq!(sb["rightPartner"]["playerId"], "");
+        assert_eq!(sb["rightDuoEnabled"], true);
         assert_eq!(sb["round"], "");
         assert_eq!(sb["game"], "SF6");
     }

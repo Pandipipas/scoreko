@@ -43,6 +43,96 @@
       "type": "string",
       "default": ""
     },
+    "leftSecondaryCharacters": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "rightSecondaryCharacters": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "leftAssist": {
+      "type": "string",
+      "default": ""
+    },
+    "rightAssist": {
+      "type": "string",
+      "default": ""
+    },
+    "leftDuoEnabled": {
+      "type": "boolean",
+      "default": false
+    },
+    "rightDuoEnabled": {
+      "type": "boolean",
+      "default": false
+    },
+    "leftPartner": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "playerId": {
+          "type": "string",
+          "default": ""
+        },
+        "nameOverride": {
+          "type": "string",
+          "default": ""
+        },
+        "teamOverride": {
+          "type": "string",
+          "default": ""
+        },
+        "countryOverride": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "required": ["playerId", "nameOverride", "teamOverride", "countryOverride"],
+      "default": {
+        "playerId": "",
+        "nameOverride": "",
+        "teamOverride": "",
+        "countryOverride": ""
+      }
+    },
+    "rightPartner": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "playerId": {
+          "type": "string",
+          "default": ""
+        },
+        "nameOverride": {
+          "type": "string",
+          "default": ""
+        },
+        "teamOverride": {
+          "type": "string",
+          "default": ""
+        },
+        "countryOverride": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "required": ["playerId", "nameOverride", "teamOverride", "countryOverride"],
+      "default": {
+        "playerId": "",
+        "nameOverride": "",
+        "teamOverride": "",
+        "countryOverride": ""
+      }
+    },
     "leftScore": {
       "type": "integer",
       "default": 0,
@@ -83,6 +173,14 @@
     "rightCountryOverride",
     "leftCharacter",
     "rightCharacter",
+    "leftSecondaryCharacters",
+    "rightSecondaryCharacters",
+    "leftAssist",
+    "rightAssist",
+    "leftDuoEnabled",
+    "rightDuoEnabled",
+    "leftPartner",
+    "rightPartner",
     "leftScore",
     "rightScore",
     "round",
@@ -101,6 +199,24 @@
     "rightCountryOverride": "",
     "leftCharacter": "",
     "rightCharacter": "",
+    "leftSecondaryCharacters": [],
+    "rightSecondaryCharacters": [],
+    "leftAssist": "",
+    "rightAssist": "",
+    "leftDuoEnabled": false,
+    "rightDuoEnabled": false,
+    "leftPartner": {
+      "playerId": "",
+      "nameOverride": "",
+      "teamOverride": "",
+      "countryOverride": ""
+    },
+    "rightPartner": {
+      "playerId": "",
+      "nameOverride": "",
+      "teamOverride": "",
+      "countryOverride": ""
+    },
     "leftScore": 0,
     "rightScore": 0,
     "round": "",
