@@ -24,9 +24,35 @@ pub struct PackPalette {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct PackAssistLabel {
+    pub singular: String,
+    pub plural: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PackGameFormat {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub characters_per_side: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_players_per_side: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_players_per_side: Option<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct PackDefaultPair {
     pub left: String,
     pub right: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_tag: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub right_tag: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_assist: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub right_assist: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -52,9 +78,15 @@ pub struct PackManifest {
     pub game_version: String,
     pub palette: PackPalette,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<PackGameFormat>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assist_label: Option<PackAssistLabel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_pair: Option<PackDefaultPair>,
     #[serde(default)]
     pub characters: Vec<PackCharacter>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assists: Vec<PackCharacter>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -66,6 +98,12 @@ pub struct PackRegistryEntry {
     pub total_size_bytes: u64,
     pub logo_path: String,
     pub character_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assist_count: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assist_label: Option<PackAssistLabel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<PackGameFormat>,
     pub palette: PackPalette,
 }
 
@@ -111,6 +149,8 @@ pub struct PackIntegrityReport {
     pub valid: bool,
     pub manifest_valid: bool,
     pub checked_characters: usize,
+    #[serde(default)]
+    pub checked_assists: usize,
     pub missing_files: Vec<String>,
     pub corrupted_files: Vec<String>,
     pub disk_size_bytes: u64,
@@ -195,6 +235,19 @@ pub fn get_character_image_repo_url(
     raw_url(
         config,
         &format!("{}/characters/{}{}.{}", id, slug, suffix, ext),
+    )
+}
+
+pub fn get_assist_image_repo_url(
+    config: &PacksConfig,
+    id: &str,
+    slug: &str,
+    ext: &str,
+    suffix: &str,
+) -> String {
+    raw_url(
+        config,
+        &format!("{}/assists/{}{}.{}", id, slug, suffix, ext),
     )
 }
 

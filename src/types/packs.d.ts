@@ -1,3 +1,22 @@
+export type PackAssetKind = 'character' | 'assist';
+
+export interface PackAssistLabel {
+  singular: string;
+  plural: string;
+}
+
+export interface PackGameFormat {
+  charactersPerSide?: number;
+  maxPlayersPerSide?: number;
+  defaultPlayersPerSide?: number;
+}
+
+export interface ResolvedPackGameFormat {
+  charactersPerSide: number;
+  maxPlayersPerSide: number;
+  defaultPlayersPerSide: number;
+}
+
 export interface PackCharacter {
   name: string;
   slug: string;
@@ -7,6 +26,15 @@ export interface PackCharacter {
   thumbSha256?: string;
 }
 
+export interface PackDefaultPair {
+  left: string;
+  right: string;
+  leftTag?: string[];
+  rightTag?: string[];
+  leftAssist?: string;
+  rightAssist?: string;
+}
+
 export interface PackRegistryEntry {
   id: string;
   name: string;
@@ -14,6 +42,9 @@ export interface PackRegistryEntry {
   totalSizeBytes: number;
   logoPath: string;
   characterCount: number;
+  assistCount?: number;
+  assistLabel?: PackAssistLabel;
+  format?: PackGameFormat;
   palette: { start: string; end: string };
 }
 
@@ -22,8 +53,11 @@ export interface PackManifest {
   name: string;
   gameVersion: string;
   palette: { start: string; end: string };
-  defaultPair?: { left: string; right: string };
+  format?: PackGameFormat;
+  assistLabel?: PackAssistLabel;
+  defaultPair?: PackDefaultPair;
   characters: PackCharacter[];
+  assists?: PackCharacter[];
 }
 
 export interface PackRegistry {
@@ -51,6 +85,7 @@ export interface PackIntegrityReport {
   valid: boolean;
   manifestValid: boolean;
   checkedCharacters: number;
+  checkedAssists: number;
   missingFiles: string[];
   corruptedFiles: string[];
   diskSizeBytes: number;
@@ -67,6 +102,9 @@ export interface PackUpdateDiff {
   added: PackCharacter[];
   updatedArt: PackCharacter[];
   removed: PackCharacter[];
+  addedAssists: PackCharacter[];
+  updatedArtAssists: PackCharacter[];
+  removedAssists: PackCharacter[];
   sizeDeltaBytes: number;
   fromVersion: string;
   toVersion: string;

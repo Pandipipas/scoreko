@@ -296,6 +296,8 @@ async fn packs_rpc_lifecycle_and_asset_server_work_end_to_end() {
             start: "#E66B3C".to_string(),
             end: "#121212".to_string(),
         },
+        format: None,
+        assist_label: None,
         default_pair: None,
         characters: vec![PackCharacter {
             name: "Ryu".to_string(),
@@ -305,6 +307,7 @@ async fn packs_rpc_lifecycle_and_asset_server_work_end_to_end() {
             sha256: Some(ryu_sha.clone()),
             thumb_sha256: Some(ryu_thumb_sha.clone()),
         }],
+        assists: vec![],
     };
 
     let mut manifest_v2 = manifest_v1.clone();
@@ -320,6 +323,9 @@ async fn packs_rpc_lifecycle_and_asset_server_work_end_to_end() {
             total_size_bytes: ryu_total_size,
             logo_path: "sf6/logo.webp".to_string(),
             character_count: 1,
+            assist_count: None,
+            assist_label: None,
+            format: None,
             palette: PackPalette {
                 start: "#E66B3C".to_string(),
                 end: "#121212".to_string(),
@@ -545,6 +551,224 @@ async fn packs_rpc_lifecycle_and_asset_server_work_end_to_end() {
     assert!(uninst_res.ok);
     assert_eq!(state.replicants.get("installedPacks").unwrap(), json!([]));
     assert!(!state.paths.packs_dir.join("sf6").exists());
+
+    let _ = std::fs::remove_dir_all(&temp_root);
+}
+
+#[tokio::test]
+async fn packs_with_assists_and_format_download_verify_and_serve_end_to_end() {
+    use scoreko_lib::packs::{
+        sha256_hex, PackAssistLabel, PackCharacter, PackGameFormat, PackManifest, PackPalette,
+        PackRegistry, PackRegistryEntry,
+    };
+
+    let sub_playable = b"sub-zero-playable-webp".to_vec();
+    let sub_playable_thumb = b"sub-zero-playable-thumb".to_vec();
+    let sub_kameo = b"sub-zero-kameo-webp".to_vec();
+    let sub_kameo_thumb = b"sub-zero-kameo-thumb".to_vec();
+
+    let manifest = PackManifest {
+        id: "mk1".to_string(),
+        name: "Mortal Kombat 1".to_string(),
+        game_version: "1.24.0".to_string(),
+        palette: PackPalette {
+            start: "#D97706".to_string(),
+            end: "#DC2626".to_string(),
+        },
+        format: Some(PackGameFormat {
+            characters_per_side: Some(1),
+            max_players_per_side: Some(1),
+            default_players_per_side: None,
+        }),
+        assist_label: Some(PackAssistLabel {
+            singular: "Kameo".to_string(),
+            plural: "Kameos".to_string(),
+        }),
+        default_pair: None,
+        characters: vec![PackCharacter {
+            name: "Sub-Zero".to_string(),
+            slug: "sub-zero".to_string(),
+            dlc: Some(false),
+            size_bytes: (sub_playable.len() + sub_playable_thumb.len()) as u64,
+            sha256: Some(sha256_hex(&sub_playable)),
+            thumb_sha256: Some(sha256_hex(&sub_playable_thumb)),
+        }],
+        assists: vec![PackCharacter {
+            name: "Sub-Zero".to_string(),
+            slug: "sub-zero".to_string(),
+            dlc: Some(false),
+            size_bytes: (sub_kameo.len() + sub_kameo_thumb.len()) as u64,
+            sha256: Some(sha256_hex(&sub_kameo)),
+            thumb_sha256: Some(sha256_hex(&sub_kameo_thumb)),
+        }],
+    };
+
+    let registry = PackRegistry {
+        schema_version: 1,
+        updated_at: "2026-12-19".to_string(),
+        packs: vec![PackRegistryEntry {
+            id: "mk1".to_string(),
+            name: "Mortal Kombat 1".to_string(),
+            game_version: "1.24.0".to_string(),
+            total_size_bytes: manifest.characters[0].size_bytes + manifest.assists[0].size_bytes,
+            logo_path: "mk1/logo.webp".to_string(),
+            character_count: 1,
+            assist_count: Some(1),
+            assist_label: manifest.assist_label.clone(),
+            format: manifest.format.clone(),
+            palette: manifest.palette.clone(),
+        }],
+    };
+
+    let m_manifest = manifest.clone();
+    let m_registry = registry.clone();
+    let p_main = sub_playable.clone();
+    let p_thumb = sub_playable_thumb.clone();
+    let a_main = sub_kameo.clone();
+    let a_thumb = sub_kameo_thumb.clone();
+
+    let mock_repo = Router::new()
+        .route(
+            "/Pandipipas/scoreko-packs/raw/branch/main/registry.json",
+            get(move || {
+                let reg = m_registry.clone();
+                async move { Json(reg) }
+            }),
+        )
+        .route(
+            "/Pandipipas/scoreko-packs/raw/branch/main/mk1/manifest.json",
+            get(move || {
+                let man = m_manifest.clone();
+                async move { Json(man) }
+            }),
+        )
+        .route(
+            "/Pandipipas/scoreko-packs/raw/branch/main/mk1/characters/sub-zero.webp",
+            get(move || {
+                let b = p_main.clone();
+                async move { b }
+            }),
+        )
+        .route(
+            "/Pandipipas/scoreko-packs/raw/branch/main/mk1/characters/sub-zero-thumb.webp",
+            get(move || {
+                let b = p_thumb.clone();
+                async move { b }
+            }),
+        )
+        .route(
+            "/Pandipipas/scoreko-packs/raw/branch/main/mk1/assists/sub-zero.webp",
+            get(move || {
+                let b = a_main.clone();
+                async move { b }
+            }),
+        )
+        .route(
+            "/Pandipipas/scoreko-packs/raw/branch/main/mk1/assists/sub-zero-thumb.webp",
+            get(move || {
+                let b = a_thumb.clone();
+                async move { b }
+            }),
+        );
+
+    let repo_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let repo_addr = repo_listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(repo_listener, mock_repo).await;
+    });
+
+    let (mut state, temp_root) = create_test_state("packs_assists_e2e");
+    state.packs_service = Arc::new(
+        PacksService::new(state.replicants.clone(), state.paths.packs_dir.clone())
+            .with_retry_delay_ms(5),
+    );
+    state
+        .replicants
+        .set(
+            "packsConfig",
+            json!({
+                "baseUrl": format!("http://{}", repo_addr),
+                "owner": "Pandipipas",
+                "repo": "scoreko-packs",
+                "branch": "main"
+            }),
+        )
+        .unwrap();
+
+    let app = build_router(state.clone());
+
+    let dl_res = call_rpc(&app, "downloadPack", json!("mk1")).await;
+    assert!(dl_res.ok);
+    assert_eq!(
+        dl_res.data,
+        Some(json!({ "packId": "mk1", "characterCount": 1, "assistCount": 1 }))
+    );
+
+    let verify_res = call_rpc(&app, "verifyPackIntegrity", json!("mk1")).await;
+    assert!(verify_res.ok);
+    let report = verify_res.data.unwrap();
+    assert_eq!(report["valid"], true);
+    assert_eq!(report["checkedCharacters"], 1);
+    assert_eq!(report["checkedAssists"], 1);
+
+    let char_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/packs/mk1/characters/sub-zero.webp")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(char_res.status(), StatusCode::OK);
+    let char_body = to_bytes(char_res.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(&char_body[..], &sub_playable[..]);
+
+    let assist_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/packs/mk1/assists/sub-zero.webp")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(assist_res.status(), StatusCode::OK);
+    let assist_body = to_bytes(assist_res.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(&assist_body[..], &sub_kameo[..]);
+
+    let traversal_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/packs/mk1/assists/%2e%2e/%2e%2e/secret.webp")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(traversal_res.status(), StatusCode::FORBIDDEN);
+
+    let missing_assist_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/packs/mk1/assists/nonexistent.webp")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(missing_assist_res.status(), StatusCode::OK);
+    assert_eq!(
+        missing_assist_res
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok()),
+        Some("image/svg+xml")
+    );
 
     let _ = std::fs::remove_dir_all(&temp_root);
 }

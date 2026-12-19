@@ -95,8 +95,11 @@ mod tests {
                 start: "#000000".to_string(),
                 end: "#ffffff".to_string(),
             },
+            format: None,
+            assist_label: None,
             default_pair: None,
             characters: vec![],
+            assists: vec![],
         };
         std::fs::write(
             sf6_dir.join("manifest.json"),
@@ -114,6 +117,9 @@ mod tests {
                 total_size_bytes: 1000,
                 logo_path: "sf6/logo.webp".to_string(),
                 character_count: 1,
+                assist_count: None,
+                assist_label: None,
+                format: None,
                 palette: PackPalette {
                     start: "#000000".to_string(),
                     end: "#ffffff".to_string(),

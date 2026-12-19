@@ -29,3 +29,10 @@ export const getCharacterImageRepoUrl = (
   slug: string,
   ext: string,
 ): string => getPackRawUrl(config, `${packId}/characters/${slug}.${ext}`);
+
+export const getAssistImageRepoUrl = (
+  config: PacksConfig,
+  packId: string,
+  slug: string,
+  ext: string,
+): string => getPackRawUrl(config, `${packId}/assists/${slug}.${ext}`);

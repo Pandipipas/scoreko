@@ -1,8 +1,18 @@
-import { describe, expect, it } from 'vitest';
-import { appendAssetVersion, computePackUpdateDiff, formatPackBytes } from '@/shared/packs';
+import { afterEach, describe, expect, it } from 'vitest';
 import { getCharacterImageRepoUrl, getPackLogoUrl } from '@/shared/pack-config';
 import {
+  appendAssetVersion,
+  computePackUpdateDiff,
+  formatPackBytes,
+  resolveAssistLabel,
+  resolvePackFormat,
+} from '@/shared/packs';
+import {
+  getAssistLabelByGame,
+  getAssistsByGame,
   getCharactersByGame,
+  getDefaultCharactersByGame,
+  getGameFormatByGame,
   registerInstalledPack,
   unregisterInstalledPack,
 } from '@/shared/characters';
@@ -43,6 +53,12 @@ const makeManifest = (overrides: Partial<PackManifest> = {}): PackManifest => ({
 });
 
 describe('packs & characters cache busting', () => {
+  afterEach(() => {
+    unregisterInstalledPack('Mortal Kombat 1');
+    unregisterInstalledPack('2XKO');
+    unregisterInstalledPack('Street Fighter 6');
+  });
+
   it('computes added, updated art, removed characters, and size delta', () => {
     const local = makeManifest();
     const remote = makeManifest({
@@ -74,8 +90,169 @@ describe('packs & characters cache busting', () => {
     expect(diff.added.map((c) => c.slug)).toEqual(['akuma']);
     expect(diff.updatedArt.map((c) => c.slug)).toEqual(['ken']);
     expect(diff.removed.map((c) => c.slug)).toEqual(['luke']);
+    expect(diff.addedAssists).toEqual([]);
+    expect(diff.updatedArtAssists).toEqual([]);
+    expect(diff.removedAssists).toEqual([]);
     // remote = 1000 + 2600 + 3000 = 6600; local = 1000 + 2000 + 1500 = 4500 -> +2100
     expect(diff.sizeDeltaBytes).toBe(2100);
+  });
+
+  it('computes assist diffs and size delta alongside playable characters', () => {
+    const local = makeManifest({
+      id: 'mk1',
+      name: 'Mortal Kombat 1',
+      assistLabel: { singular: 'Kameo', plural: 'Kameos' },
+      characters: [
+        { name: 'Sub-Zero', slug: 'sub-zero', dlc: false, sizeBytes: 1000, sha256: 'c1' },
+      ],
+      assists: [
+        { name: 'Sub-Zero', slug: 'sub-zero', dlc: false, sizeBytes: 800, sha256: 'a1' },
+        { name: 'Kung Lao', slug: 'kung-lao', dlc: false, sizeBytes: 700, sha256: 'a2' },
+      ],
+    });
+    const remote = makeManifest({
+      id: 'mk1',
+      name: 'Mortal Kombat 1',
+      gameVersion: '1.2.0',
+      assistLabel: { singular: 'Kameo', plural: 'Kameos' },
+      characters: local.characters,
+      assists: [
+        { name: 'Sub-Zero', slug: 'sub-zero', dlc: false, sizeBytes: 900, sha256: 'a1-new' },
+        { name: 'Ferra', slug: 'ferra', dlc: true, sizeBytes: 1100, sha256: 'a3' },
+      ],
+    });
+
+    const diff = computePackUpdateDiff(local, remote);
+    expect(diff.added).toEqual([]);
+    expect(diff.addedAssists.map((c) => c.slug)).toEqual(['ferra']);
+    expect(diff.updatedArtAssists.map((c) => c.slug)).toEqual(['sub-zero']);
+    expect(diff.removedAssists.map((c) => c.slug)).toEqual(['kung-lao']);
+    expect(diff.sizeDeltaBytes).toBe(500);
+  });
+
+  it('registers assists, format, and defaults without slug collisions between playable and assist rosters', () => {
+    const mk1 = makeManifest({
+      id: 'mk1',
+      name: 'Mortal Kombat 1',
+      assistLabel: { singular: 'Kameo', plural: 'Kameos' },
+      format: { charactersPerSide: 1, maxPlayersPerSide: 1 },
+      defaultPair: {
+        left: 'sub-zero',
+        right: 'scorpion',
+        leftAssist: 'sub-zero',
+        rightAssist: 'kung-lao',
+      },
+      characters: [
+        { name: 'Sub-Zero', slug: 'sub-zero', dlc: false, sizeBytes: 1000, thumbSha256: 't1' },
+      ],
+      assists: [
+        { name: 'Sub-Zero', slug: 'sub-zero', dlc: false, sizeBytes: 800, thumbSha256: 't2' },
+        { name: 'Ferra', slug: 'ferra', dlc: true, sizeBytes: 900 },
+      ],
+    });
+
+    registerInstalledPack(mk1, '1.0.0');
+    expect(getAssistsByGame('Mortal Kombat 1').length).toBeGreaterThan(0);
+    expect(getAssistLabelByGame('Mortal Kombat 1')).toEqual({
+      singular: 'Kameo',
+      plural: 'Kameos',
+    });
+    expect(getCharactersByGame('Mortal Kombat 1')[0]?.image).toBe(
+      '/packs/mk1/characters/sub-zero.webp?v=1.0.0',
+    );
+    expect(getAssistsByGame('Mortal Kombat 1')[0]).toMatchObject({
+      label: 'Sub-Zero',
+      value: 'sub-zero',
+      image: '/packs/mk1/assists/sub-zero.webp?v=1.0.0',
+      thumb: '/packs/mk1/assists/sub-zero-thumb.webp?v=1.0.0',
+    });
+    expect(getDefaultCharactersByGame('Mortal Kombat 1')).toMatchObject({
+      leftCharacter: 'sub-zero',
+      rightCharacter: 'scorpion',
+      leftAssist: 'sub-zero',
+      rightAssist: 'kung-lao',
+    });
+
+    const twoXko = makeManifest({
+      id: '2xko',
+      name: '2XKO',
+      format: { charactersPerSide: 2, maxPlayersPerSide: 2, defaultPlayersPerSide: 1 },
+      defaultPair: {
+        left: 'ahri',
+        right: 'yasuo',
+        leftTag: ['ekko'],
+        rightTag: ['darius'],
+      },
+    });
+    registerInstalledPack(twoXko, '1.0.0');
+    expect(getGameFormatByGame('2XKO')).toEqual({
+      charactersPerSide: 2,
+      maxPlayersPerSide: 2,
+      defaultPlayersPerSide: 1,
+    });
+    expect(getDefaultCharactersByGame('2XKO')).toMatchObject({
+      leftCharacter: 'ahri',
+      rightCharacter: 'yasuo',
+      leftTag: ['ekko'],
+      rightTag: ['darius'],
+    });
+
+    registerInstalledPack({ ...mk1, assists: [], defaultPair: undefined }, '2.0.0');
+    expect(getAssistsByGame('Mortal Kombat 1')).toEqual([]);
+    expect(getDefaultCharactersByGame('Mortal Kombat 1')).toBeUndefined();
+
+    unregisterInstalledPack('Mortal Kombat 1');
+    unregisterInstalledPack('2XKO');
+    expect(getAssistsByGame('Mortal Kombat 1')).toEqual([]);
+    expect(getGameFormatByGame('2XKO')).toEqual({
+      charactersPerSide: 1,
+      maxPlayersPerSide: 1,
+      defaultPlayersPerSide: 1,
+    });
+  });
+
+  it('normalizes pack format bounds and assist label fallbacks', () => {
+    expect(resolvePackFormat(undefined)).toEqual({
+      charactersPerSide: 1,
+      maxPlayersPerSide: 1,
+      defaultPlayersPerSide: 1,
+    });
+    expect(
+      resolvePackFormat({
+        charactersPerSide: 9,
+        maxPlayersPerSide: 5,
+        defaultPlayersPerSide: 4,
+      }),
+    ).toEqual({
+      charactersPerSide: 4,
+      maxPlayersPerSide: 2,
+      defaultPlayersPerSide: 2,
+    });
+    expect(
+      resolvePackFormat({
+        charactersPerSide: 2.9,
+        maxPlayersPerSide: 1,
+        defaultPlayersPerSide: 2,
+      }),
+    ).toEqual({
+      charactersPerSide: 2,
+      maxPlayersPerSide: 1,
+      defaultPlayersPerSide: 1,
+    });
+    expect(
+      resolvePackFormat({
+        charactersPerSide: 0,
+        maxPlayersPerSide: Number.NaN,
+        defaultPlayersPerSide: -3,
+      }),
+    ).toEqual({
+      charactersPerSide: 1,
+      maxPlayersPerSide: 1,
+      defaultPlayersPerSide: 1,
+    });
+    expect(
+      resolveAssistLabel({ singular: '  ', plural: '' }, { singular: 'Assist', plural: 'Assists' }),
+    ).toEqual({ singular: 'Assist', plural: 'Assists' });
   });
 
   it('appends cache-busting version query parameter cleanly', () => {
