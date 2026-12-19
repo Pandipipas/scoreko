@@ -10,6 +10,7 @@ import {
   type PreviewBackdrop,
 } from '@/shared/graphics';
 import { commentarySkins } from '@/shared/commentary-skins';
+import { resolveOverlaySkin, type OverlaySkinMeta } from '@/shared/overlay-skins';
 import { scoreboardSkins } from '@/shared/scoreboard-skins';
 import GraphicOverlayCard, { type SkinOption } from '../components/graphics/GraphicOverlayCard.vue';
 import GraphicPreviewDialog from '../components/graphics/GraphicPreviewDialog.vue';
@@ -31,6 +32,9 @@ interface GraphicCardItem {
   url: string;
   previewUrl: string;
   skinOptions: SkinOption[];
+  themeValue: string;
+  adaptationValue: string;
+  adaptationOptions: SkinOption[];
 }
 
 useHead(() => ({ title: t('graphicsTitle') }));
@@ -62,6 +66,55 @@ const commentaryGraphic = GRAPHICS.find((graphic) => getGraphicKey(graphic).incl
 const withSampleQuery = (url: string): string =>
   samplePreviewActive.value ? `${url}${url.includes('?') ? '&' : '?'}preview=sample` : url;
 
+const getSkinRegistry = (cardId: GraphicCardId): readonly OverlaySkinMeta[] =>
+  cardId === 'scoreboard' ? scoreboardSkins : commentarySkins;
+
+const getSkinValue = (cardId: GraphicCardId): string =>
+  cardId === 'scoreboard' ? graphicsStore.scoreboardSkin : graphicsStore.commentarySkin;
+
+const setSkinValue = (cardId: GraphicCardId, value: string) => {
+  if (!value) return;
+  if (cardId === 'scoreboard') {
+    graphicsStore.scoreboardSkin = value;
+  } else {
+    graphicsStore.commentarySkin = value;
+  }
+};
+
+const setThemeValue = (cardId: GraphicCardId, nextThemeId: string) => {
+  if (!nextThemeId) return;
+  const resolved = resolveOverlaySkin(getSkinRegistry(cardId), getSkinValue(cardId));
+  if (resolved?.skin.id === nextThemeId) return;
+  setSkinValue(cardId, nextThemeId);
+};
+
+const buildSkinCardSelection = (cardId: GraphicCardId) => {
+  const registry = getSkinRegistry(cardId);
+  const activeId = getSkinValue(cardId);
+  const resolved = resolveOverlaySkin(registry, activeId);
+  const activeTheme = resolved?.skin ?? registry[0];
+  const themeValue = activeTheme?.id ?? activeId;
+  const adaptationOptions: SkinOption[] = activeTheme?.adaptations?.length
+    ? [
+        { label: t('graphicsSkinAdaptationStandard'), value: activeTheme.id },
+        ...activeTheme.adaptations.map((adaptation) => ({
+          label: adaptation.name,
+          value: adaptation.id,
+        })),
+      ]
+    : [];
+
+  return {
+    skinOptions: registry.map((skin) => ({
+      label: skin.name,
+      value: skin.id,
+    })),
+    themeValue,
+    adaptationValue: resolved?.resolvedId ?? themeValue,
+    adaptationOptions,
+  };
+};
+
 const cards = computed<GraphicCardItem[]>(() => {
   const result: GraphicCardItem[] = [];
 
@@ -74,10 +127,7 @@ const cards = computed<GraphicCardItem[]>(() => {
       graphic: canonicalScoreboardGraphic,
       url,
       previewUrl: withSampleQuery(url),
-      skinOptions: scoreboardSkins.map((skin) => ({
-        label: skin.name,
-        value: skin.id,
-      })),
+      ...buildSkinCardSelection('scoreboard'),
     });
   }
 
@@ -90,10 +140,7 @@ const cards = computed<GraphicCardItem[]>(() => {
       graphic: commentaryGraphic,
       url,
       previewUrl: withSampleQuery(url),
-      skinOptions: commentarySkins.map((skin) => ({
-        label: skin.name,
-        value: skin.id,
-      })),
+      ...buildSkinCardSelection('commentary'),
     });
   }
 
@@ -112,18 +159,6 @@ const isDialogOpen = computed({
     }
   },
 });
-
-const getSkinValue = (cardId: GraphicCardId): string =>
-  cardId === 'scoreboard' ? graphicsStore.scoreboardSkin : graphicsStore.commentarySkin;
-
-const setSkinValue = (cardId: GraphicCardId, value: string) => {
-  if (!value) return;
-  if (cardId === 'scoreboard') {
-    graphicsStore.scoreboardSkin = value;
-  } else {
-    graphicsStore.commentarySkin = value;
-  }
-};
 
 const restoreSamplePreview = () => {
   samplePreviewActive.value = false;
@@ -313,12 +348,15 @@ onBeforeUnmount(() => {
             :graphic="card.graphic"
             :url="card.url"
             :preview-url="card.previewUrl"
-            :skin-value="getSkinValue(card.id)"
+            :skin-value="card.themeValue"
             :skin-options="card.skinOptions"
+            :adaptation-value="card.adaptationValue"
+            :adaptation-options="card.adaptationOptions"
             :preview-visible="previewVisible[card.id]"
             :copied="copiedCardId === card.id"
             :backdrop="previewBackdrop"
-            @update:skin-value="setSkinValue(card.id, $event)"
+            @update:skin-value="setThemeValue(card.id, $event)"
+            @update:adaptation-value="setSkinValue(card.id, $event)"
             @update:preview-visible="previewVisible[card.id] = $event"
             @update:backdrop="previewBackdrop = $event"
             @copy="copyUrl(card)"
