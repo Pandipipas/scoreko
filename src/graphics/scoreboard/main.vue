@@ -6,6 +6,9 @@ import { createSkinLoader } from '../shared';
 const skins: Record<string, Component> = {
   'opeik-runback': createSkinLoader(() => import('./skins/opeik-runback/main.vue')),
   scoreko: createSkinLoader(() => import('./skins/scoreko/main.vue')),
+  'scoreko-tekken-8': createSkinLoader(
+    () => import('./skins/scoreko/adaptations/tekken-8/main.vue'),
+  ),
 };
 </script>
 
