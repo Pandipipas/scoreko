@@ -12,5 +12,14 @@ export const scoreboardSkins: readonly OverlaySkinMeta[] = [
     name: 'Scoreko',
     author: 'Scoreko',
     description: 'Modern dark esports broadcast scoreboard with Scoreko accents',
+    adaptations: [
+      {
+        id: 'scoreko-tekken-8',
+        slug: 'tekken-8',
+        name: 'TEKKEN 8',
+        author: 'Scoreko',
+        description: 'Scoreko scoreboard tailored for Tekken 8 top HUD alignment',
+      },
+    ],
   },
 ];
