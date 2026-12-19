@@ -2,7 +2,13 @@
 import { useHead } from '@unhead/vue';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import type { PackCharacter, PackManifest, PackRegistryEntry, PackSortMode } from '@/types/packs';
+import type {
+  PackAssetKind,
+  PackCharacter,
+  PackManifest,
+  PackRegistryEntry,
+  PackSortMode,
+} from '@/types/packs';
 import { installedPacksRevision } from '@/bridge/characters';
 import { appBridge } from '@/bridge/client';
 import { formatPackBytes } from '@/shared/packs';
@@ -58,6 +64,7 @@ const isLoadingRemoteManifest = ref(false);
 const isImagePreviewOpen = ref(false);
 const lightboxCharacters = ref<PackCharacter[]>([]);
 const lightboxIndex = ref(0);
+const lightboxKind = ref<PackAssetKind>('character');
 
 watch(
   () => route.query.q,
@@ -74,6 +81,17 @@ const installedPackIdSet = computed(() => new Set(packRegistry.installedPackIds)
 
 const selectedManifestCharSlugs = computed(
   () => new Set(selectedManifest.value?.characters.map((c) => c.slug) ?? []),
+);
+
+const selectedManifestAssistSlugs = computed(
+  () => new Set(selectedManifest.value?.assists?.map((c) => c.slug) ?? []),
+);
+
+const selectedAssistSingular = computed(
+  () =>
+    packRegistry.resolveLocalizedAssistLabel(
+      selectedManifest.value?.assistLabel ?? selectedPack.value?.assistLabel,
+    ).singular,
 );
 
 const totalCount = computed(() => packRegistry.registry?.packs.length ?? 0);
@@ -131,7 +149,9 @@ const filteredPacks = computed<PackRegistryEntry[]>(() => {
       return bSize - aSize || a.name.localeCompare(b.name);
     }
     if (sortMode.value === 'characters') {
-      return b.characterCount - a.characterCount || a.name.localeCompare(b.name);
+      const aTotal = a.characterCount + (a.assistCount ?? 0);
+      const bTotal = b.characterCount + (b.assistCount ?? 0);
+      return bTotal - aTotal || a.name.localeCompare(b.name);
     }
 
     // sort order: current scoreboard game, then updates, installed, and A-Z
@@ -218,18 +238,26 @@ watch(installedPacksRevision, () => {
 
 const getLightboxCharacterUrl = (charSlug: string, isThumb = false): string => {
   if (!selectedPack.value) return '';
-  const packId = selectedPack.value.id;
-  const isCharLocallyInstalled =
-    isSelectedPackInstalled.value && selectedManifestCharSlugs.value.has(charSlug);
+  const kind = lightboxKind.value;
+  const slugSet =
+    kind === 'assist' ? selectedManifestAssistSlugs.value : selectedManifestCharSlugs.value;
+  const isEntryLocallyInstalled = isSelectedPackInstalled.value && slugSet.has(charSlug);
 
-  if (isCharLocallyInstalled) {
-    return packRegistry.getLocalCharacterImageUrl(packId, charSlug, isThumb);
-  }
-  const suffix = isThumb ? '-thumb' : '';
-  return packRegistry.getCharacterImageRepoUrl(packId, charSlug + suffix, 'webp');
+  return packRegistry.resolveEntryImageUrl(
+    selectedPack.value.id,
+    charSlug,
+    kind,
+    isEntryLocallyInstalled,
+    isThumb,
+  );
 };
 
-const handlePreviewCharacter = (payload: { character: PackCharacter; list: PackCharacter[] }) => {
+const handlePreviewCharacter = (payload: {
+  character: PackCharacter;
+  list: PackCharacter[];
+  kind: PackAssetKind;
+}) => {
+  lightboxKind.value = payload.kind;
   lightboxCharacters.value = payload.list;
   const idx = payload.list.findIndex((c) => c.slug === payload.character.slug);
   lightboxIndex.value = idx >= 0 ? idx : 0;
@@ -493,6 +521,8 @@ onUnmounted(() => {
       v-model:active-index="lightboxIndex"
       :pack="selectedPack"
       :characters="lightboxCharacters"
+      :kind="lightboxKind"
+      :assist-label="selectedAssistSingular"
       :get-character-image-url="getLightboxCharacterUrl"
     />
   </QPage>

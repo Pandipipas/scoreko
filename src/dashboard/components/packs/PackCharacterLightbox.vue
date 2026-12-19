@@ -1,18 +1,22 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, watch } from 'vue';
-import type { PackCharacter, PackRegistryEntry } from '@/types/packs';
+import type { PackAssetKind, PackCharacter, PackRegistryEntry } from '@/types/packs';
 import { formatPackBytes } from '@/shared/packs';
 import { t } from '../../i18n';
 
 defineOptions({ name: 'PackCharacterLightbox' });
 
-const props = defineProps<{
+interface Props {
   modelValue: boolean;
   pack: PackRegistryEntry | null;
   characters: PackCharacter[];
   activeIndex: number;
+  kind: PackAssetKind;
+  assistLabel?: string;
   getCharacterImageUrl: (slug: string, isThumb?: boolean) => string;
-}>();
+}
+
+const props = defineProps<Props>();
 
 const emit = defineEmits<{
   'update:modelValue': [value: boolean];
@@ -30,6 +34,20 @@ const activeCharacter = computed<PackCharacter | null>(() => {
 });
 
 const canNavigate = computed(() => props.characters.length > 1);
+
+const resolvedAssistLabel = computed(() => props.assistLabel || t('packsAssistDefaultSingular'));
+
+const prevTooltip = computed(() =>
+  props.kind === 'assist'
+    ? t('packsLightboxPrevItem', { role: resolvedAssistLabel.value.toLowerCase() })
+    : t('packsLightboxPrev'),
+);
+
+const nextTooltip = computed(() =>
+  props.kind === 'assist'
+    ? t('packsLightboxNextItem', { role: resolvedAssistLabel.value.toLowerCase() })
+    : t('packsLightboxNext'),
+);
 
 const imageUrl = computed(() => {
   if (!activeCharacter.value) return '';
@@ -84,6 +102,9 @@ onBeforeUnmount(() => {
           <div class="text-subtitle1 text-weight-bold">
             {{ activeCharacter.name }}
           </div>
+          <span v-if="kind === 'assist'" class="app-chip app-chip--info">
+            {{ resolvedAssistLabel }}
+          </span>
           <span v-if="activeCharacter.dlc" class="app-chip app-chip--warning">DLC</span>
           <span v-else class="app-chip app-chip--neutral">
             {{ t('packsRosterFilterBase') }}
@@ -115,11 +136,11 @@ onBeforeUnmount(() => {
           class="nav-arrow-btn nav-arrow-btn--left"
           @click="goPrev"
         >
-          <QTooltip class="glass-tooltip">{{ t('packsLightboxPrev') }}</QTooltip>
+          <QTooltip class="glass-tooltip">{{ prevTooltip }}</QTooltip>
         </QBtn>
 
         <img
-          :key="activeCharacter.slug"
+          :key="`${kind}-${activeCharacter.slug}`"
           :src="imageUrl"
           class="preview-img img-fade-in"
           :alt="activeCharacter.name"
@@ -136,7 +157,7 @@ onBeforeUnmount(() => {
           class="nav-arrow-btn nav-arrow-btn--right"
           @click="goNext"
         >
-          <QTooltip class="glass-tooltip">{{ t('packsLightboxNext') }}</QTooltip>
+          <QTooltip class="glass-tooltip">{{ nextTooltip }}</QTooltip>
         </QBtn>
       </QCardSection>
 

@@ -10,12 +10,15 @@ import {
   getPackHeaderUrl as getPackHeaderUrlShared,
   getPackIngameUrl as getPackIngameUrlShared,
   getCharacterImageRepoUrl as getCharacterImageRepoUrlShared,
+  getAssistImageRepoUrl as getAssistImageRepoUrlShared,
   type PacksConfig,
 } from '@/shared/pack-config';
-import { appendAssetVersion } from '@/shared/packs';
+import { appendAssetVersion, resolveAssistLabel } from '@/shared/packs';
 import { getErrorMessage } from '../util/api-errors';
 import type {
   GameSelectOption,
+  PackAssetKind,
+  PackAssistLabel,
   PackDownloadState,
   PackIntegrityReport,
   PackManifest,
@@ -282,6 +285,44 @@ export const usePacksStore = defineStore('packs', () => {
     return getCharacterImageRepoUrlShared(packsConfig.value, packId, slug, ext);
   }
 
+  function getLocalAssistImageUrl(packId: string, slug: string, thumb = false): string {
+    const suffix = thumb ? '-thumb' : '';
+    return appendAssetVersion(
+      `/packs/${packId}/assists/${slug}${suffix}.webp`,
+      getAssetVersionToken(packId),
+    );
+  }
+
+  function getAssistImageRepoUrl(packId: string, slug: string, ext = 'webp'): string {
+    if (!packsConfig.value) return '';
+    return getAssistImageRepoUrlShared(packsConfig.value, packId, slug, ext);
+  }
+
+  function resolveEntryImageUrl(
+    packId: string,
+    slug: string,
+    kind: PackAssetKind,
+    isInstalled: boolean,
+    isThumb = false,
+  ): string {
+    if (isInstalled) {
+      return kind === 'assist'
+        ? getLocalAssistImageUrl(packId, slug, isThumb)
+        : getLocalCharacterImageUrl(packId, slug, isThumb);
+    }
+    const remoteSlug = isThumb ? `${slug}-thumb` : slug;
+    return kind === 'assist'
+      ? getAssistImageRepoUrl(packId, remoteSlug, 'webp')
+      : getCharacterImageRepoUrl(packId, remoteSlug, 'webp');
+  }
+
+  function resolveLocalizedAssistLabel(label?: PackAssistLabel): PackAssistLabel {
+    return resolveAssistLabel(label, {
+      singular: t('packsAssistDefaultSingular'),
+      plural: t('packsAssistDefaultPlural'),
+    });
+  }
+
   function getPackDiskSize(packId: string): number | null {
     const val = storageInfo.value?.packs[packId];
     return typeof val === 'number' ? val : null;
@@ -418,7 +459,22 @@ export const usePacksStore = defineStore('packs', () => {
 
       if (!options?.silent) {
         if (report.valid) {
-          notifySuccess(t('packsVerifyOk', { name, count: report.checkedCharacters }));
+          if (report.checkedAssists > 0) {
+            const packEntry = registry.value?.packs.find((p) => p.id === packId);
+            const label = resolveLocalizedAssistLabel(
+              installedManifests.value[packId]?.assistLabel ?? packEntry?.assistLabel,
+            );
+            notifySuccess(
+              t('packsVerifyOkWithAssists', {
+                name,
+                characters: report.checkedCharacters,
+                assists: report.checkedAssists,
+                role: label.plural,
+              }),
+            );
+          } else {
+            notifySuccess(t('packsVerifyOk', { name, count: report.checkedCharacters }));
+          }
         } else {
           const issues = report.missingFiles.length + report.corruptedFiles.length;
           notifyWarning(t('packsVerifyIssues', { name, count: issues }));
@@ -507,6 +563,10 @@ export const usePacksStore = defineStore('packs', () => {
     getPackIngameUrl,
     getLocalCharacterImageUrl,
     getCharacterImageRepoUrl,
+    getLocalAssistImageUrl,
+    getAssistImageRepoUrl,
+    resolveEntryImageUrl,
+    resolveLocalizedAssistLabel,
     getPackDiskSize,
     fetchRegistry,
     fetchStorageInfo,
