@@ -163,6 +163,8 @@ export default {
   graphicsScoreboard: 'Marcador',
   graphicsShowPreview: 'Ver preview',
   graphicsHidePreview: 'Ocultar preview',
+  graphicsSkinAdaptationLabel: 'Adaptación',
+  graphicsSkinAdaptationStandard: 'Estándar',
   graphicsSkinAppearance: 'Apariencia',
   graphicsSkinLabel: 'Tema',
   graphicsTitle: 'Gráficos',

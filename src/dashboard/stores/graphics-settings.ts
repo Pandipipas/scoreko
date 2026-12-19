@@ -3,6 +3,7 @@ import { computed, ref } from 'vue';
 import { graphicsSettingsReplicant } from '@/bridge/replicants';
 import { readStorageSnapshot, syncStateWithReplicant } from './store-sync';
 import type { Schemas } from '@/types';
+import { isValidOverlaySkinId } from '@/shared/overlay-skins';
 import { scoreboardSkins } from '@/shared/scoreboard-skins';
 import { commentarySkins } from '@/shared/commentary-skins';
 import { LS_KEYS } from '@/shared/constants';
@@ -12,12 +13,12 @@ export const useGraphicsSettingsStore = defineStore('graphicsSettings', () => {
     const data = input as Partial<Schemas.GraphicsSettings> | undefined;
 
     let safeScoreboardSkin = data?.scoreboardSkin ?? '';
-    if (!scoreboardSkins.some((skin) => skin.id === safeScoreboardSkin)) {
+    if (!isValidOverlaySkinId(scoreboardSkins, safeScoreboardSkin)) {
       safeScoreboardSkin = scoreboardSkins[0]?.id ?? 'opeik-runback';
     }
 
     let safeCommentarySkin = data?.commentarySkin ?? '';
-    if (!commentarySkins.some((skin) => skin.id === safeCommentarySkin)) {
+    if (!isValidOverlaySkinId(commentarySkins, safeCommentarySkin)) {
       safeCommentarySkin = commentarySkins[0]?.id ?? 'opeik-commentary';
     }
 

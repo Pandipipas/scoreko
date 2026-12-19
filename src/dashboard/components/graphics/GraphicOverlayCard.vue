@@ -23,15 +23,22 @@ interface Props {
   previewUrl?: string;
   skinValue: string;
   skinOptions: SkinOption[];
+  adaptationValue?: string;
+  adaptationOptions?: SkinOption[];
   previewVisible: boolean;
   copied: boolean;
   backdrop: PreviewBackdrop;
 }
 
-const props = defineProps<Props>();
+const props = withDefaults(defineProps<Props>(), {
+  previewUrl: undefined,
+  adaptationValue: '',
+  adaptationOptions: () => [],
+});
 
 const emit = defineEmits<{
   'update:skinValue': [value: string];
+  'update:adaptationValue': [value: string];
   'update:previewVisible': [value: boolean];
   'update:backdrop': [value: PreviewBackdrop];
   copy: [];
@@ -67,6 +74,8 @@ const backdropOptions: Array<{
 ];
 
 const hasMultipleSkins = computed(() => props.skinOptions.length > 1);
+const hasAdaptations = computed(() => props.adaptationOptions.length > 1);
+const showAppearanceSection = computed(() => hasMultipleSkins.value || hasAdaptations.value);
 
 const activeSkinLabel = computed(() => {
   const match = props.skinOptions.find((option) => option.value === props.skinValue);
@@ -111,7 +120,7 @@ watch(
           <div class="text-h6 text-weight-bold ellipsis overlay-card__title">
             {{ label }}
           </div>
-          <div v-if="!hasMultipleSkins && activeSkinLabel" class="overlay-card__skin-meta">
+          <div v-if="!showAppearanceSection && activeSkinLabel" class="overlay-card__skin-meta">
             {{ t('graphicsSkinLabel') }}: <span>{{ activeSkinLabel }}</span>
           </div>
         </div>
@@ -217,25 +226,47 @@ watch(
     <QSeparator />
 
     <QCardSection class="col-grow q-pa-md column q-gutter-y-md">
-      <div v-if="hasMultipleSkins">
+      <div v-if="showAppearanceSection">
         <div class="overlay-field-label q-mb-xs">
           {{ t('graphicsSkinAppearance') }}
         </div>
-        <QSelect
-          :model-value="skinValue"
-          dark
-          dense
-          options-dense
-          outlined
-          color="primary"
-          popup-content-class="glass-panel glass-dropdown"
-          emit-value
-          map-options
-          class="desk-field desk-field--compact"
-          :label="t('graphicsSkinLabel')"
-          :options="skinOptions"
-          @update:model-value="emit('update:skinValue', String($event ?? ''))"
-        />
+        <div
+          class="skin-selectors-grid"
+          :class="{ 'skin-selectors-grid--split': hasMultipleSkins && hasAdaptations }"
+        >
+          <QSelect
+            v-if="hasMultipleSkins"
+            :model-value="skinValue"
+            dark
+            dense
+            options-dense
+            outlined
+            color="primary"
+            popup-content-class="glass-panel glass-dropdown"
+            emit-value
+            map-options
+            class="desk-field desk-field--compact"
+            :label="t('graphicsSkinLabel')"
+            :options="skinOptions"
+            @update:model-value="emit('update:skinValue', String($event ?? ''))"
+          />
+          <QSelect
+            v-if="hasAdaptations"
+            :model-value="adaptationValue"
+            dark
+            dense
+            options-dense
+            outlined
+            color="primary"
+            popup-content-class="glass-panel glass-dropdown"
+            emit-value
+            map-options
+            class="desk-field desk-field--compact"
+            :label="t('graphicsSkinAdaptationLabel')"
+            :options="adaptationOptions"
+            @update:model-value="emit('update:adaptationValue', String($event ?? ''))"
+          />
+        </div>
       </div>
 
       <div>
@@ -350,6 +381,22 @@ watch(
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--text-muted);
+}
+
+.skin-selectors-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+.skin-selectors-grid--split {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (max-width: 560px) {
+  .skin-selectors-grid--split {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .obs-url-bar {

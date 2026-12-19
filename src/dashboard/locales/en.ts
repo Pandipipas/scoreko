@@ -160,6 +160,8 @@ export default {
   graphicsScoreboard: 'Scoreboard',
   graphicsShowPreview: 'Show Preview',
   graphicsHidePreview: 'Hide Preview',
+  graphicsSkinAdaptationLabel: 'Adaptation',
+  graphicsSkinAdaptationStandard: 'Standard',
   graphicsSkinAppearance: 'Appearance',
   graphicsSkinLabel: 'Theme',
   graphicsTitle: 'Graphics',

@@ -53,13 +53,19 @@ src/
     │   │   └── useFitText.ts
     │   └── fonts/                # Bundled offline fonts (.woff2 + .css)
     ├── scoreboard/
-    │   ├── main.vue              # Async skin map for scoreboard skins
+    │   ├── main.vue              # Async skin map for scoreboard skins & adaptations
     │   └── skins/
-    │       └── opeik-runback/    # Existing skin
+    │       ├── opeik-runback/    # Existing skin
+    │       └── scoreko/
+    │           ├── main.vue      # Standard Scoreko skin
+    │           └── adaptations/
+    │               └── tekken-8/ # Game-specific adaptation (uses scoreko-packs slug)
+    │                   └── main.vue
     └── commentary/
         ├── main.vue              # Async skin map for commentary skins
         └── skins/
-            └── opeik-commentary/ # Existing skin
+            ├── opeik-commentary/ # Existing skin
+            └── scoreko/          # Scoreko commentary skin
 ```
 
 ---
@@ -165,6 +171,33 @@ Add an entry to `src/shared/scoreboard-skins.ts` so the **Graphics** tab exposes
   description: 'Short description of the skin style',
 }
 ```
+
+### Adding a Game-Specific Adaptation to an Existing Skin
+
+If you are tailoring an existing skin to a specific game's HUD layout (for example, `scoreko` for _Tekken 8_), register it as an **adaptation** instead of a top-level theme so users pick the base theme first and then choose the game adaptation:
+
+1. Create `src/graphics/<scoreboard|commentary>/skins/<skin-id>/adaptations/<game-slug>/main.vue`, where `<game-slug>` matches the game's pack ID in `scoreko-packs` (for example, `tekken-8`).
+2. Register the async loader under `'<skin-id>-<game-slug>'` in `src/graphics/<scoreboard|commentary>/main.vue`:
+
+   ```ts
+   'scoreko-tekken-8': createSkinLoader(
+     () => import('./skins/scoreko/adaptations/tekken-8/main.vue'),
+   ),
+   ```
+
+3. Add an `OverlaySkinAdaptationMeta` entry to the parent skin's `adaptations` array in `src/shared/scoreboard-skins.ts` (or `src/shared/commentary-skins.ts`):
+
+   ```ts
+   adaptations: [
+     {
+       id: 'scoreko-tekken-8',
+       slug: 'tekken-8',
+       name: 'TEKKEN 8',
+       author: 'Scoreko',
+       description: 'Scoreko scoreboard tailored for Tekken 8 top HUD alignment',
+     },
+   ],
+   ```
 
 ---
 

@@ -3,11 +3,23 @@ import commentaryEntrySource from '../../graphics/commentary/main.vue?raw';
 import scoreboardEntrySource from '../../graphics/scoreboard/main.vue?raw';
 import { commentarySkins } from '../commentary-skins';
 import { GRAPHICS, buildGraphicUrl, calculatePreviewLayout, type GraphicConfig } from '../graphics';
-import { SKIN_ID_PATTERN, type OverlaySkinMeta } from '../overlay-skins';
+import {
+  SKIN_ID_PATTERN,
+  getAllOverlaySkinIds,
+  isValidOverlaySkinId,
+  resolveOverlaySkin,
+  type OverlaySkinMeta,
+} from '../overlay-skins';
 import { scoreboardSkins } from '../scoreboard-skins';
 
 const scoreboardSkinFiles = import.meta.glob('../../graphics/scoreboard/skins/*/main.vue');
+const scoreboardAdaptationFiles = import.meta.glob(
+  '../../graphics/scoreboard/skins/*/adaptations/*/main.vue',
+);
 const commentarySkinFiles = import.meta.glob('../../graphics/commentary/skins/*/main.vue');
+const commentaryAdaptationFiles = import.meta.glob(
+  '../../graphics/commentary/skins/*/adaptations/*/main.vue',
+);
 
 describe('graphics utilities', () => {
   const scoreboard = GRAPHICS[0]!;
@@ -71,14 +83,17 @@ describe('graphics utilities', () => {
     expect(layout.translateY).toBe(0);
   });
 
-  it('keeps scoreboard and commentary skin registries in sync with overlay entrypoints', () => {
+  it('keeps scoreboard and commentary skin registries and adaptations in sync with overlay entrypoints', () => {
     const checkRegistry = (
       type: 'scoreboard' | 'commentary',
       skins: readonly OverlaySkinMeta[],
       entrySource: string,
       skinFiles: Record<string, unknown>,
+      adaptationFiles: Record<string, unknown>,
     ) => {
       const seenIds = new Set<string>();
+      const expectedSkinFiles = new Set<string>();
+      const expectedAdaptationFiles = new Set<string>();
 
       expect(skins.length).toBeGreaterThan(0);
 
@@ -88,12 +103,77 @@ describe('graphics utilities', () => {
         expect(seenIds.has(skin.id)).toBe(false);
         seenIds.add(skin.id);
 
-        expect(skinFiles[`../../graphics/${type}/skins/${skin.id}/main.vue`]).toBeDefined();
+        const skinFile = `../../graphics/${type}/skins/${skin.id}/main.vue`;
+        expectedSkinFiles.add(skinFile);
+        expect(skinFiles[skinFile]).toBeDefined();
         expect(entrySource).toContain(`./skins/${skin.id}/main.vue`);
+
+        const seenSlugs = new Set<string>();
+        for (const adaptation of skin.adaptations ?? []) {
+          expect(adaptation.id).toMatch(SKIN_ID_PATTERN);
+          expect(adaptation.slug).toMatch(SKIN_ID_PATTERN);
+          expect(adaptation.name.trim().length).toBeGreaterThan(0);
+          expect(seenIds.has(adaptation.id)).toBe(false);
+          expect(seenSlugs.has(adaptation.slug)).toBe(false);
+          seenIds.add(adaptation.id);
+          seenSlugs.add(adaptation.slug);
+
+          const adaptationFile = `../../graphics/${type}/skins/${skin.id}/adaptations/${adaptation.slug}/main.vue`;
+          expectedAdaptationFiles.add(adaptationFile);
+          expect(adaptationFiles[adaptationFile]).toBeDefined();
+          expect(entrySource).toContain(
+            `./skins/${skin.id}/adaptations/${adaptation.slug}/main.vue`,
+          );
+          expect(entrySource).toContain(`'${adaptation.id}'`);
+        }
       }
+
+      expect(Object.keys(skinFiles).sort()).toEqual([...expectedSkinFiles].sort());
+      expect(Object.keys(adaptationFiles).sort()).toEqual([...expectedAdaptationFiles].sort());
     };
 
-    checkRegistry('scoreboard', scoreboardSkins, scoreboardEntrySource, scoreboardSkinFiles);
-    checkRegistry('commentary', commentarySkins, commentaryEntrySource, commentarySkinFiles);
+    checkRegistry(
+      'scoreboard',
+      scoreboardSkins,
+      scoreboardEntrySource,
+      scoreboardSkinFiles,
+      scoreboardAdaptationFiles,
+    );
+    checkRegistry(
+      'commentary',
+      commentarySkins,
+      commentaryEntrySource,
+      commentarySkinFiles,
+      commentaryAdaptationFiles,
+    );
+  });
+
+  it('resolves base skins, nested adaptations, and unknown skin IDs', () => {
+    const sampleSkins: readonly OverlaySkinMeta[] = [
+      { id: 'classic', name: 'Classic' },
+      {
+        id: 'modern',
+        name: 'Modern',
+        adaptations: [{ id: 'modern-tekken-8', slug: 'tekken-8', name: 'TEKKEN 8' }],
+      },
+    ];
+
+    expect(getAllOverlaySkinIds(sampleSkins)).toEqual(['classic', 'modern', 'modern-tekken-8']);
+    expect(isValidOverlaySkinId(sampleSkins, 'modern-tekken-8')).toBe(true);
+    expect(isValidOverlaySkinId(sampleSkins, 'unknown')).toBe(false);
+
+    expect(resolveOverlaySkin(sampleSkins, 'modern')).toEqual({
+      skin: sampleSkins[1],
+      adaptation: null,
+      resolvedId: 'modern',
+    });
+
+    expect(resolveOverlaySkin(sampleSkins, 'modern-tekken-8')).toEqual({
+      skin: sampleSkins[1],
+      adaptation: sampleSkins[1]!.adaptations![0],
+      resolvedId: 'modern-tekken-8',
+    });
+
+    expect(resolveOverlaySkin(sampleSkins, 'missing')).toBeNull();
   });
 });
