@@ -181,18 +181,6 @@ const matchProgress = computed(() =>
   ),
 );
 
-const bracketStatus = computed(() => {
-  if (isTourDemo.value) {
-    return isLeft.value
-      ? TOUR_DEMO_SCOREBOARD.leftBracketStatus
-      : TOUR_DEMO_SCOREBOARD.rightBracketStatus;
-  }
-  const raw = isLeft.value
-    ? scoreboardStore.scoreboard.leftBracketStatus
-    : scoreboardStore.scoreboard.rightBracketStatus;
-  return raw === 'W' || raw === 'L' ? raw : '';
-});
-
 const resolvedCountryCode = computed(() =>
   isTourDemo.value
     ? isLeft.value
@@ -266,20 +254,6 @@ const handleSaveLocalChanges = () => {
       <div class="player-deck__identity">
         <span class="player-deck__slot-badge">{{ slotTag }}</span>
         <span class="player-deck__title">{{ sideLabel }}</span>
-        <button
-          v-if="bracketStatus"
-          type="button"
-          class="player-deck__bracket-badge"
-          :class="bracketStatus === 'W' ? 'is-winners' : 'is-losers'"
-          @click="scoreboardStore.setGrandFinalsAdvantage(side)"
-        >
-          {{ bracketStatus }}
-          <QTooltip class="glass-tooltip" anchor="top middle" self="bottom middle" :offset="[0, 6]">
-            {{
-              bracketStatus === 'W' ? t('bannerWinnersBadgeTooltip') : t('bannerLosersBadgeTooltip')
-            }}
-          </QTooltip>
-        </button>
       </div>
 
       <QBtn
@@ -575,7 +549,7 @@ const handleSaveLocalChanges = () => {
         @click="adjustScore(1)"
       >
         <div class="score-dock__btn-inner">
-          <QIcon name="add" size="22px" />
+          <QIcon name="add" size="20px" />
           <KeycapHint :keys="incrementShortcut" tone="light" />
         </div>
         <QTooltip class="glass-tooltip" anchor="top middle" self="bottom middle" :offset="[0, 8]">
@@ -597,6 +571,26 @@ const handleSaveLocalChanges = () => {
 
   &--right {
     --side-accent: var(--banner-accent-right, #38bdf8);
+
+    .player-deck__header,
+    .player-deck__identity,
+    .player-deck__character-row {
+      flex-direction: row-reverse;
+    }
+
+    .player-deck__title {
+      text-align: right;
+    }
+
+    .player-deck__meta-row {
+      > :first-child {
+        order: 2;
+      }
+
+      > :last-child {
+        order: 1;
+      }
+    }
   }
 }
 
@@ -638,40 +632,6 @@ const handleSaveLocalChanges = () => {
   letter-spacing: 0.01em;
 }
 
-.player-deck__bracket-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 20px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 4px;
-  font-size: 0.65rem;
-  font-weight: 800;
-  cursor: pointer;
-  border: 1px solid transparent;
-  transition:
-    transform 0.15s ease,
-    filter 0.15s ease;
-
-  &:hover {
-    transform: translateY(-1px);
-    filter: brightness(1.12);
-  }
-
-  &.is-winners {
-    background: rgba(76, 175, 80, 0.22);
-    color: #81c784;
-    border-color: rgba(76, 175, 80, 0.5);
-  }
-
-  &.is-losers {
-    background: rgba(255, 193, 7, 0.18);
-    color: #ffd54f;
-    border-color: rgba(255, 193, 7, 0.45);
-  }
-}
-
 .player-deck__clear-btn {
   opacity: 0.65;
 
@@ -689,7 +649,7 @@ const handleSaveLocalChanges = () => {
 
 .player-deck__meta-row {
   display: grid;
-  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -769,7 +729,7 @@ const handleSaveLocalChanges = () => {
 
 .player-deck__score-dock {
   display: grid;
-  grid-template-columns: 56px minmax(0, 1fr) 76px;
+  grid-template-columns: 72px minmax(0, 1fr) 72px;
   align-items: center;
   gap: 10px;
   padding: 8px;
@@ -968,8 +928,13 @@ const handleSaveLocalChanges = () => {
 }
 
 @media (max-width: 520px) {
-  .player-deck__meta-row {
+  .player-deck .player-deck__meta-row {
     grid-template-columns: 1fr;
+
+    > :first-child,
+    > :last-child {
+      order: 0;
+    }
   }
 }
 </style>
