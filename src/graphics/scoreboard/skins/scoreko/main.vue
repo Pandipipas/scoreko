@@ -8,6 +8,12 @@ const {
   rightName,
   leftTeam,
   rightTeam,
+  leftPartnerName,
+  rightPartnerName,
+  leftPartnerTeam,
+  rightPartnerTeam,
+  leftHasSharedTeam,
+  rightHasSharedTeam,
   leftFlagUrl,
   rightFlagUrl,
   leftScore,
@@ -50,14 +56,28 @@ const { fit } = useFitText({
     text: leftNameTextRef,
     maxSize: 34,
     minSize: 14,
-    watchSources: [leftTeam, leftName, leftFlagUrl, leftBracketStatus],
+    watchSources: [
+      leftTeam,
+      leftName,
+      leftPartnerTeam,
+      leftPartnerName,
+      leftFlagUrl,
+      leftBracketStatus,
+    ],
   },
   rightName: {
     container: rightNameWrapperRef,
     text: rightNameTextRef,
     maxSize: 34,
     minSize: 14,
-    watchSources: [rightTeam, rightName, rightFlagUrl, rightBracketStatus],
+    watchSources: [
+      rightTeam,
+      rightName,
+      rightPartnerTeam,
+      rightPartnerName,
+      rightFlagUrl,
+      rightBracketStatus,
+    ],
   },
   leftScore: {
     container: leftScoreWrapperRef,
@@ -104,9 +124,19 @@ const fitRightScore = () => fit('rightScore');
               @enter="fitLeftName"
               @after-enter="fitLeftName"
             >
-              <span :key="`${scoreboard.leftPlayerId}-${leftTeam}-${leftName}`" class="name-line">
+              <span
+                :key="`${scoreboard.leftPlayerId}-${leftTeam}-${leftName}-${leftPartnerTeam}-${leftPartnerName}`"
+                class="name-line"
+              >
                 <span v-if="leftTeam" class="team-tag">{{ leftTeam }}</span>
                 <span class="player-tag">{{ leftName }}</span>
+                <template v-if="leftPartnerName">
+                  <span class="duo-sep">/</span>
+                  <span v-if="leftPartnerTeam && !leftHasSharedTeam" class="team-tag">
+                    {{ leftPartnerTeam }}
+                  </span>
+                  <span class="player-tag">{{ leftPartnerName }}</span>
+                </template>
               </span>
             </Transition>
           </div>
@@ -180,11 +210,18 @@ const fitRightScore = () => fit('rightScore');
               @after-enter="fitRightName"
             >
               <span
-                :key="`${scoreboard.rightPlayerId}-${rightTeam}-${rightName}`"
+                :key="`${scoreboard.rightPlayerId}-${rightTeam}-${rightName}-${rightPartnerTeam}-${rightPartnerName}`"
                 class="name-line"
               >
                 <span v-if="rightTeam" class="team-tag">{{ rightTeam }}</span>
                 <span class="player-tag">{{ rightName }}</span>
+                <template v-if="rightPartnerName">
+                  <span class="duo-sep">/</span>
+                  <span v-if="rightPartnerTeam && !rightHasSharedTeam" class="team-tag">
+                    {{ rightPartnerTeam }}
+                  </span>
+                  <span class="player-tag">{{ rightPartnerName }}</span>
+                </template>
               </span>
             </Transition>
           </div>
@@ -359,6 +396,11 @@ const fitRightScore = () => fit('rightScore');
 
 .player-tag {
   color: #ffffff;
+}
+
+.duo-sep {
+  color: rgba(255, 255, 255, 0.42);
+  font-size: 0.78em;
 }
 
 .bracket-badge {

@@ -4,6 +4,7 @@ export { loadFlagUrl, useFlagUrl } from './composables/useFlagUrl';
 export { useFitText, type FitTextTarget } from './composables/useFitText';
 export {
   useScoreboardOverlay,
+  type OverlaySidePlayer,
   type ScoreChangeDirection,
   type ScoreboardOverlayOptions,
 } from './composables/useScoreboardOverlay';

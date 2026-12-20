@@ -157,6 +157,7 @@ export default {
   graphicsSampleActiveBanner:
     'Sample preview is active. Test players and commentators are currently live in OBS.',
   graphicsSampleActiveRestore: 'Restore Live Data',
+  graphicsSampleFormatLabel: 'Sample preview format',
   graphicsScoreboard: 'Scoreboard',
   graphicsShowPreview: 'Show Preview',
   graphicsHidePreview: 'Hide Preview',

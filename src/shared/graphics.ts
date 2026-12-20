@@ -1,3 +1,5 @@
+import type { Schemas } from '@/types';
+
 export interface PreviewCropRegion {
   x: number;
   y: number;
@@ -17,6 +19,10 @@ export interface GraphicConfig {
 
 export type PreviewMode = 'focus' | 'full';
 export type PreviewBackdrop = 'ingame' | 'dark' | 'light';
+export type SamplePreviewFormat = '1v1' | '2v2' | '1v2';
+export type SampleScoreboardOverride = Omit<Schemas.Scoreboard, 'game'>;
+
+export const SAMPLE_PREVIEW_FORMATS: readonly SamplePreviewFormat[] = ['1v1', '2v2', '1v2'];
 
 export interface PreviewLayout {
   containerHeight: number;
@@ -65,11 +71,29 @@ export const GRAPHICS: GraphicConfig[] = [
   },
 ];
 
-export const SAMPLE_SCOREBOARD_OVERRIDE = {
+export const SAMPLE_SCOREBOARD_OVERRIDE: SampleScoreboardOverride = {
   leftPlayerId: '',
   rightPlayerId: '',
   leftCharacter: '',
   rightCharacter: '',
+  leftSecondaryCharacters: [],
+  rightSecondaryCharacters: [],
+  leftAssist: '',
+  rightAssist: '',
+  leftDuoEnabled: false,
+  rightDuoEnabled: false,
+  leftPartner: {
+    playerId: '',
+    nameOverride: '',
+    teamOverride: '',
+    countryOverride: '',
+  },
+  rightPartner: {
+    playerId: '',
+    nameOverride: '',
+    teamOverride: '',
+    countryOverride: '',
+  },
   leftNameOverride: 'Daigo',
   leftTeamOverride: 'BST',
   leftCountryOverride: 'JP',
@@ -81,7 +105,55 @@ export const SAMPLE_SCOREBOARD_OVERRIDE = {
   rightScore: 1,
   rightBracketStatus: 'L',
   round: 'Grand Final',
-} as const;
+};
+
+const SAMPLE_SCOREBOARD_OVERRIDES: Record<SamplePreviewFormat, SampleScoreboardOverride> = {
+  '1v1': SAMPLE_SCOREBOARD_OVERRIDE,
+  '2v2': {
+    ...SAMPLE_SCOREBOARD_OVERRIDE,
+    leftNameOverride: 'SonicFox',
+    leftTeamOverride: 'G2',
+    leftCountryOverride: 'US',
+    leftDuoEnabled: true,
+    leftPartner: {
+      playerId: '',
+      nameOverride: 'GO1',
+      teamOverride: 'DFM',
+      countryOverride: 'JP',
+    },
+    rightNameOverride: 'MenaRD',
+    rightTeamOverride: 'WBG',
+    rightCountryOverride: 'DO',
+    rightDuoEnabled: true,
+    rightPartner: {
+      playerId: '',
+      nameOverride: 'Punk',
+      teamOverride: 'FLY',
+      countryOverride: 'US',
+    },
+  },
+  '1v2': {
+    ...SAMPLE_SCOREBOARD_OVERRIDE,
+    leftNameOverride: 'Daigo',
+    leftTeamOverride: 'BST',
+    leftCountryOverride: 'JP',
+    leftDuoEnabled: false,
+    rightNameOverride: 'MenaRD',
+    rightTeamOverride: 'WBG',
+    rightCountryOverride: 'DO',
+    rightDuoEnabled: true,
+    rightPartner: {
+      playerId: '',
+      nameOverride: 'Punk',
+      teamOverride: 'FLY',
+      countryOverride: 'US',
+    },
+  },
+};
+
+export const getSampleScoreboardOverride = (
+  mode: SamplePreviewFormat = '1v1',
+): SampleScoreboardOverride => SAMPLE_SCOREBOARD_OVERRIDES[mode];
 
 export const SAMPLE_COMMENTARY_DATA = {
   leftCommentator: 'James Chen',

@@ -3,11 +3,13 @@ import { useHead } from '@unhead/vue';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   GRAPHICS,
+  SAMPLE_PREVIEW_FORMATS,
   buildGraphicUrl,
   buildObsDragPayload,
   getGraphicKey,
   type GraphicConfig,
   type PreviewBackdrop,
+  type SamplePreviewFormat,
 } from '@/shared/graphics';
 import { commentarySkins } from '@/shared/commentary-skins';
 import { resolveOverlaySkin, type OverlaySkinMeta } from '@/shared/overlay-skins';
@@ -49,6 +51,7 @@ const { notifySuccess, notifyError } = useNotify();
 
 const showObsGuide = ref(false);
 const samplePreviewActive = ref(false);
+const samplePreviewFormat = ref<SamplePreviewFormat>('1v1');
 const previewVisible = ref<Record<GraphicCardId, boolean>>({
   scoreboard: true,
   commentary: true,
@@ -85,8 +88,13 @@ const canonicalScoreboardGraphic = GRAPHICS.find(
 
 const commentaryGraphic = GRAPHICS.find((graphic) => getGraphicKey(graphic).includes('commentary'));
 
-const withSampleQuery = (url: string): string =>
-  samplePreviewActive.value ? `${url}${url.includes('?') ? '&' : '?'}preview=sample` : url;
+const withSampleQuery = (url: string, includeFormat = false): string => {
+  if (!samplePreviewActive.value) return url;
+  const separator = url.includes('?') ? '&' : '?';
+  return includeFormat
+    ? `${url}${separator}preview=sample&sampleMode=${samplePreviewFormat.value}`
+    : `${url}${separator}preview=sample`;
+};
 
 const getSkinRegistry = (cardId: GraphicCardId): readonly OverlaySkinMeta[] =>
   cardId === 'scoreboard' ? scoreboardSkins : commentarySkins;
@@ -148,7 +156,7 @@ const cards = computed<GraphicCardItem[]>(() => {
       icon: 'scoreboard',
       graphic: canonicalScoreboardGraphic,
       url,
-      previewUrl: withSampleQuery(url),
+      previewUrl: withSampleQuery(url, true),
       ...buildSkinCardSelection('scoreboard'),
     });
   }
@@ -341,17 +349,36 @@ onBeforeUnmount(() => {
                 {{ t('graphicsSampleActiveBanner') }}
               </span>
             </div>
-            <QBtn
-              unelevated
-              dense
-              no-caps
-              size="sm"
-              color="warning"
-              text-color="dark"
-              icon="restore"
-              :label="t('graphicsSampleActiveRestore')"
-              @click="restoreSamplePreview"
-            />
+            <div class="row items-center q-gutter-x-sm">
+              <div
+                class="sample-format-toggle"
+                role="group"
+                :aria-label="t('graphicsSampleFormatLabel')"
+              >
+                <button
+                  v-for="mode in SAMPLE_PREVIEW_FORMATS"
+                  :key="mode"
+                  type="button"
+                  class="sample-format-toggle__btn"
+                  :class="{ 'is-active': samplePreviewFormat === mode }"
+                  :aria-pressed="samplePreviewFormat === mode"
+                  @click="samplePreviewFormat = mode"
+                >
+                  {{ mode }}
+                </button>
+              </div>
+              <QBtn
+                unelevated
+                dense
+                no-caps
+                size="sm"
+                color="warning"
+                text-color="dark"
+                icon="restore"
+                :label="t('graphicsSampleActiveRestore')"
+                @click="restoreSamplePreview"
+              />
+            </div>
           </div>
         </div>
       </QSlideTransition>
@@ -485,6 +512,39 @@ onBeforeUnmount(() => {
 .sample-warning-banner__text {
   color: #f7d97e;
   font-weight: 500;
+}
+
+.sample-format-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid color-mix(in srgb, var(--q-warning) 38%, transparent);
+}
+
+.sample-format-toggle__btn {
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--q-warning);
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
+
+  &:hover:not(.is-active) {
+    background: color-mix(in srgb, var(--q-warning) 16%, transparent);
+  }
+
+  &.is-active {
+    background: var(--q-warning);
+    color: var(--q-dark-page, #16181f);
+  }
 }
 
 @media (max-width: 900px) {

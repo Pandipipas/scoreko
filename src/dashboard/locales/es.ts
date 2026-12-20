@@ -160,6 +160,7 @@ export default {
   graphicsSampleActiveBanner:
     'Modo de prueba activo. Los datos de ejemplo de marcador y comentaristas se están mostrando en OBS.',
   graphicsSampleActiveRestore: 'Restaurar datos reales',
+  graphicsSampleFormatLabel: 'Formato de vista previa',
   graphicsScoreboard: 'Marcador',
   graphicsShowPreview: 'Ver preview',
   graphicsHidePreview: 'Ocultar preview',
