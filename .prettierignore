@@ -3,6 +3,7 @@ release
 src-tauri/target
 src-tauri/gen
 static/lib/purify.min.js
+src/types/schemas/*.d.ts
 package-lock.json
 CHANGELOG.md
 docs/releases
