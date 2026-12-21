@@ -12,6 +12,7 @@ const skins: Record<string, Component> = {
   'scoreko-street-fighter-6': createSkinLoader(
     () => import('./skins/scoreko/adaptations/street-fighter-6/main.vue'),
   ),
+  'scoreko-2xko': createSkinLoader(() => import('./skins/scoreko/adaptations/2xko/main.vue')),
 };
 </script>
 
