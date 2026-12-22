@@ -366,6 +366,10 @@ async fn packs_rpc_lifecycle_and_asset_server_work_end_to_end() {
             get(|| async { b"sf6-header-bytes".to_vec() }),
         )
         .route(
+            "/Pandipipas/scoreko-packs/raw/branch/main/sf6/ingame.webp",
+            get(|| async { b"sf6-ingame-bytes".to_vec() }),
+        )
+        .route(
             "/Pandipipas/scoreko-packs/raw/branch/main/sf6/characters/ryu.webp",
             get(move || {
                 let b = m_ryu.clone();
@@ -459,6 +463,22 @@ async fn packs_rpc_lifecycle_and_asset_server_work_end_to_end() {
     );
     let img_body = to_bytes(img_res.into_body(), usize::MAX).await.unwrap();
     assert_eq!(&img_body[..], &ryu_bytes[..]);
+
+    let ingame_req = Request::builder()
+        .uri("/packs/sf6/ingame.webp")
+        .body(Body::empty())
+        .unwrap();
+    let ingame_res = app.clone().oneshot(ingame_req).await.unwrap();
+    assert_eq!(ingame_res.status(), StatusCode::OK);
+    let ingame_body = to_bytes(ingame_res.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(&ingame_body[..], b"sf6-ingame-bytes");
+
+    let missing_root_img_req = Request::builder()
+        .uri("/packs/sf6/missing-banner.webp")
+        .body(Body::empty())
+        .unwrap();
+    let missing_root_img_res = app.clone().oneshot(missing_root_img_req).await.unwrap();
+    assert_eq!(missing_root_img_res.status(), StatusCode::NOT_FOUND);
 
     let missing_char_req = Request::builder()
         .uri("/packs/sf6/characters/ken.webp")

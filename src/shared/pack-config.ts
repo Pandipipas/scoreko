@@ -18,6 +18,9 @@ export const getPackHeroUrl = (config: PacksConfig, packId: string): string =>
 export const getPackHeaderUrl = (config: PacksConfig, packId: string): string =>
   getPackRawUrl(config, `${packId}/header.webp`);
 
+export const getPackIngameUrl = (config: PacksConfig, packId: string): string =>
+  getPackRawUrl(config, `${packId}/ingame.webp`);
+
 export const getCharacterImageRepoUrl = (
   config: PacksConfig,
   packId: string,

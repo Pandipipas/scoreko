@@ -181,6 +181,10 @@ pub fn get_pack_header_url(config: &PacksConfig, id: &str) -> String {
     raw_url(config, &format!("{}/header.webp", id))
 }
 
+pub fn get_pack_ingame_url(config: &PacksConfig, id: &str) -> String {
+    raw_url(config, &format!("{}/ingame.webp", id))
+}
+
 pub fn get_character_image_repo_url(
     config: &PacksConfig,
     id: &str,

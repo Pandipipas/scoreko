@@ -8,6 +8,7 @@ import {
   getPackLogoUrl as getPackLogoUrlShared,
   getPackHeroUrl as getPackHeroUrlShared,
   getPackHeaderUrl as getPackHeaderUrlShared,
+  getPackIngameUrl as getPackIngameUrlShared,
   getCharacterImageRepoUrl as getCharacterImageRepoUrlShared,
   type PacksConfig,
 } from '@/shared/pack-config';
@@ -203,6 +204,27 @@ export const usePacksStore = defineStore('packs', () => {
     return installedPackIds.value.includes(entry.id);
   }
 
+  function getInstalledPackIdByGameName(gameName: string): string | null {
+    const needle = gameName.trim().toLowerCase();
+    if (!needle) return null;
+
+    const fromRegistry = registry.value?.packs.find(
+      (pack) => pack.name.trim().toLowerCase() === needle,
+    );
+    if (fromRegistry && installedPackIds.value.includes(fromRegistry.id)) {
+      return fromRegistry.id;
+    }
+
+    const fromManifest = Object.values(installedManifests.value).find(
+      (manifest) => manifest.name.trim().toLowerCase() === needle,
+    );
+    if (fromManifest && installedPackIds.value.includes(fromManifest.id)) {
+      return fromManifest.id;
+    }
+
+    return null;
+  }
+
   function getDownloadState(packId: string): PackDownloadState {
     return downloadStates.value[packId] ?? { status: 'idle', progress: 0 };
   }
@@ -236,6 +258,15 @@ export const usePacksStore = defineStore('packs', () => {
   function getPackHeaderUrl(packId: string): string {
     if (!packsConfig.value) return '';
     return getPackHeaderUrlShared(packsConfig.value, packId);
+  }
+
+  function getLocalIngameUrl(packId: string): string {
+    return appendAssetVersion(`/packs/${packId}/ingame.webp`, getAssetVersionToken(packId));
+  }
+
+  function getPackIngameUrl(packId: string): string {
+    if (!packsConfig.value) return '';
+    return getPackIngameUrlShared(packsConfig.value, packId);
   }
 
   function getLocalCharacterImageUrl(packId: string, slug: string, thumb = false): string {
@@ -464,6 +495,7 @@ export const usePacksStore = defineStore('packs', () => {
     integrityIssueCount,
     allGameOptions,
     isGameAvailable,
+    getInstalledPackIdByGameName,
     getDownloadState,
     getLocalLogoUrl,
     getPackLogoUrl,
@@ -471,6 +503,8 @@ export const usePacksStore = defineStore('packs', () => {
     getPackHeroUrl,
     getLocalHeaderUrl,
     getPackHeaderUrl,
+    getLocalIngameUrl,
+    getPackIngameUrl,
     getLocalCharacterImageUrl,
     getCharacterImageRepoUrl,
     getPackDiskSize,

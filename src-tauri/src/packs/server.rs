@@ -100,76 +100,82 @@ pub async fn serve_pack_asset(packs_dir: &Path, raw_path: &str) -> Response {
 
     if let Some(mime) = mime_type {
         if mime.starts_with("image/") {
-            let pack_id = trimmed.split('/').find(|part| !part.is_empty());
-            if let Some(pack_id) = pack_id {
-                if validate_pack_id_in_dir(pack_id, &resolved_packs_dir) {
-                    let pack_hero = resolved_packs_dir.join(pack_id).join("hero.webp");
-                    if let Ok(meta) = tokio::fs::metadata(&pack_hero).await {
-                        if meta.is_file() {
-                            if let Ok(hero_bytes) = tokio::fs::read(&pack_hero).await {
-                                return (
-                                    StatusCode::OK,
-                                    [
-                                        (
-                                            header::CONTENT_TYPE,
-                                            HeaderValue::from_static("image/webp"),
-                                        ),
-                                        (
-                                            header::CACHE_CONTROL,
-                                            HeaderValue::from_static("public, max-age=3600"),
-                                        ),
-                                    ],
-                                    hero_bytes,
-                                )
-                                    .into_response();
-                            }
-                        }
-                    }
+            // Only character portraits cascade to hero -> logo -> silhouette;
+            // missing pack-root assets (ingame, hero, header, logo) return 404
+            // so the dashboard can fall back cleanly.
+            let mut parts = trimmed.split('/').filter(|part| !part.is_empty());
+            let pack_id = parts.next();
+            let is_character_asset = parts.next() == Some("characters")
+                && parts.next().is_some()
+                && parts.next().is_none();
 
-                    let pack_logo = resolved_packs_dir.join(pack_id).join("logo.webp");
-                    if let Ok(meta) = tokio::fs::metadata(&pack_logo).await {
-                        if meta.is_file() {
-                            if let Ok(logo_bytes) = tokio::fs::read(&pack_logo).await {
-                                return (
-                                    StatusCode::OK,
-                                    [
-                                        (
-                                            header::CONTENT_TYPE,
-                                            HeaderValue::from_static("image/webp"),
-                                        ),
-                                        (
-                                            header::CACHE_CONTROL,
-                                            HeaderValue::from_static("public, max-age=3600"),
-                                        ),
-                                    ],
-                                    logo_bytes,
-                                )
-                                    .into_response();
-                            }
-                        }
-                    }
-                }
+            if is_character_asset {
+                return serve_character_fallback(&resolved_packs_dir, pack_id).await;
             }
-
-            return (
-                StatusCode::OK,
-                [
-                    (
-                        header::CONTENT_TYPE,
-                        HeaderValue::from_static("image/svg+xml"),
-                    ),
-                    (
-                        header::CACHE_CONTROL,
-                        HeaderValue::from_static("public, max-age=3600"),
-                    ),
-                ],
-                DEFAULT_SILHOUETTE_SVG,
-            )
-                .into_response();
         }
     }
 
     StatusCode::NOT_FOUND.into_response()
+}
+
+async fn try_read_fallback_webp(path: &Path) -> Option<Response> {
+    let meta = tokio::fs::metadata(path).await.ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let bytes = tokio::fs::read(path).await.ok()?;
+    Some(
+        (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, HeaderValue::from_static("image/webp")),
+                (
+                    header::X_CONTENT_TYPE_OPTIONS,
+                    HeaderValue::from_static("nosniff"),
+                ),
+                (
+                    header::CACHE_CONTROL,
+                    HeaderValue::from_static("public, max-age=3600"),
+                ),
+            ],
+            bytes,
+        )
+            .into_response(),
+    )
+}
+
+async fn serve_character_fallback(resolved_packs_dir: &Path, pack_id: Option<&str>) -> Response {
+    if let Some(pack_id) = pack_id {
+        if validate_pack_id_in_dir(pack_id, resolved_packs_dir) {
+            let pack_dir = resolved_packs_dir.join(pack_id);
+            if let Some(res) = try_read_fallback_webp(&pack_dir.join("hero.webp")).await {
+                return res;
+            }
+            if let Some(res) = try_read_fallback_webp(&pack_dir.join("logo.webp")).await {
+                return res;
+            }
+        }
+    }
+
+    (
+        StatusCode::OK,
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("image/svg+xml"),
+            ),
+            (
+                header::X_CONTENT_TYPE_OPTIONS,
+                HeaderValue::from_static("nosniff"),
+            ),
+            (
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("public, max-age=3600"),
+            ),
+        ],
+        DEFAULT_SILHOUETTE_SVG,
+    )
+        .into_response()
 }
 
 #[cfg(test)]
@@ -228,6 +234,13 @@ mod tests {
             "image/webp"
         );
         assert_eq!(
+            res_hero
+                .headers()
+                .get(header::X_CONTENT_TYPE_OPTIONS)
+                .unwrap(),
+            "nosniff"
+        );
+        assert_eq!(
             res_hero.headers().get(header::CACHE_CONTROL).unwrap(),
             "public, max-age=3600"
         );
@@ -241,6 +254,13 @@ mod tests {
             res_logo.headers().get(header::CONTENT_TYPE).unwrap(),
             "image/webp"
         );
+        assert_eq!(
+            res_logo
+                .headers()
+                .get(header::X_CONTENT_TYPE_OPTIONS)
+                .unwrap(),
+            "nosniff"
+        );
         let logo_body = to_bytes(res_logo.into_body(), usize::MAX).await.unwrap();
         assert_eq!(&logo_body[..], b"sf6-logo-data");
 
@@ -251,6 +271,13 @@ mod tests {
             res_svg.headers().get(header::CONTENT_TYPE).unwrap(),
             "image/svg+xml"
         );
+        assert_eq!(
+            res_svg
+                .headers()
+                .get(header::X_CONTENT_TYPE_OPTIONS)
+                .unwrap(),
+            "nosniff"
+        );
         let svg_body = to_bytes(res_svg.into_body(), usize::MAX).await.unwrap();
         assert_eq!(
             std::str::from_utf8(&svg_body).unwrap(),
@@ -259,6 +286,43 @@ mod tests {
 
         let res_404 = serve_pack_asset(&packs_dir, "sf6/manifest.json").await;
         assert_eq!(res_404.status(), StatusCode::NOT_FOUND);
+
+        let res_missing_ingame = serve_pack_asset(&packs_dir, "sf6/ingame.webp").await;
+        assert_eq!(res_missing_ingame.status(), StatusCode::NOT_FOUND);
+
+        let res_missing_header = serve_pack_asset(&packs_dir, "sf6/header.webp").await;
+        assert_eq!(res_missing_header.status(), StatusCode::NOT_FOUND);
+
+        let res_missing_hero = serve_pack_asset(&packs_dir, "sf6/hero.webp").await;
+        assert_eq!(res_missing_hero.status(), StatusCode::NOT_FOUND);
+
+        let res_nested_char = serve_pack_asset(&packs_dir, "sf6/characters/nested/ken.webp").await;
+        assert_eq!(res_nested_char.status(), StatusCode::NOT_FOUND);
+
+        std::fs::write(
+            packs_dir.join("sf6").join("ingame.webp"),
+            b"sf6-ingame-data",
+        )
+        .unwrap();
+        let res_ingame = serve_pack_asset(&packs_dir, "sf6/ingame.webp").await;
+        assert_eq!(res_ingame.status(), StatusCode::OK);
+        assert_eq!(
+            res_ingame.headers().get(header::CONTENT_TYPE).unwrap(),
+            "image/webp"
+        );
+        assert_eq!(
+            res_ingame
+                .headers()
+                .get(header::X_CONTENT_TYPE_OPTIONS)
+                .unwrap(),
+            "nosniff"
+        );
+        assert_eq!(
+            res_ingame.headers().get(header::CACHE_CONTROL).unwrap(),
+            "public, max-age=86400, immutable"
+        );
+        let ingame_body = to_bytes(res_ingame.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(&ingame_body[..], b"sf6-ingame-data");
 
         let res_403 = serve_pack_asset(&packs_dir, "../secret.webp").await;
         assert_eq!(res_403.status(), StatusCode::FORBIDDEN);

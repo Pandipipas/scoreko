@@ -18,8 +18,9 @@ use crate::packs::validation::{
 };
 use crate::packs::{
     get_character_image_repo_url, get_manifest_url, get_pack_header_url, get_pack_hero_url,
-    get_pack_logo_url, get_registry_url, sha256_hex, AvailableUpdateInfo, PackCharacter,
-    PackDownloadState, PackIntegrityReport, PackManifest, PacksConfig, PacksStorageInfo,
+    get_pack_ingame_url, get_pack_logo_url, get_registry_url, sha256_hex, AvailableUpdateInfo,
+    PackCharacter, PackDownloadState, PackIntegrityReport, PackManifest, PacksConfig,
+    PacksStorageInfo,
 };
 use crate::replicants::ReplicantStore;
 
@@ -285,17 +286,21 @@ impl PacksService {
         let logo_url = get_pack_logo_url(&config, pack_id);
         let hero_url = get_pack_hero_url(&config, pack_id);
         let header_url = get_pack_header_url(&config, pack_id);
+        let ingame_url = get_pack_ingame_url(&config, pack_id);
         let logo_path = staging_dir.join("logo.webp");
         let hero_path = staging_dir.join("hero.webp");
         let header_path = staging_dir.join("header.webp");
+        let ingame_path = staging_dir.join("ingame.webp");
         let logo_msg = format!("Logo missing for '{}'; skipping", pack_id);
         let hero_msg = format!("Hero image missing for '{}'; skipping", pack_id);
         let header_msg = format!("Header image missing for '{}'; skipping", pack_id);
+        let ingame_msg = format!("In-game preview image missing for '{}'; skipping", pack_id);
 
         tokio::try_join!(
             self.download_optional_pack_asset(&logo_url, &logo_path, signal, &logo_msg),
             self.download_optional_pack_asset(&hero_url, &hero_path, signal, &hero_msg),
             self.download_optional_pack_asset(&header_url, &header_path, signal, &header_msg),
+            self.download_optional_pack_asset(&ingame_url, &ingame_path, signal, &ingame_msg),
         )?;
 
         let can_reuse_existing = mode != PackDownloadMode::Install
