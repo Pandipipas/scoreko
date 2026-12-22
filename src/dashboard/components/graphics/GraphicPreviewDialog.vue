@@ -6,6 +6,7 @@ import {
   type PreviewBackdrop,
 } from '@/shared/graphics';
 import { t } from '../../i18n';
+import GraphicBackdropSwitcher from './GraphicBackdropSwitcher.vue';
 
 defineOptions({ name: 'GraphicPreviewDialog' });
 
@@ -16,17 +17,22 @@ interface Props {
   url: string;
   previewUrl?: string;
   backdrop: PreviewBackdrop;
+  backdropImageUrl?: string;
+  ingameAvailable?: boolean;
   copied?: boolean;
 }
 
 const props = withDefaults(defineProps<Props>(), {
   previewUrl: undefined,
+  backdropImageUrl: '',
+  ingameAvailable: false,
   copied: false,
 });
 
 const emit = defineEmits<{
   'update:modelValue': [value: boolean];
   'update:backdrop': [value: PreviewBackdrop];
+  'backdrop-image-error': [];
   copy: [];
   'open-browser': [];
 }>();
@@ -35,30 +41,22 @@ const stageWidth = ref(960);
 const reloadKey = ref(0);
 const isIframeLoading = ref(true);
 
-type BackdropLabelKey =
-  | 'graphicsBackdropChecker'
-  | 'graphicsBackdropDark'
-  | 'graphicsBackdropLight'
-  | 'graphicsBackdropChroma';
-
-const backdropOptions: Array<{
-  value: PreviewBackdrop;
-  labelKey: BackdropLabelKey;
-  swatchClass: string;
-}> = [
-  {
-    value: 'checker',
-    labelKey: 'graphicsBackdropChecker',
-    swatchClass: 'backdrop-swatch--checker',
-  },
-  { value: 'dark', labelKey: 'graphicsBackdropDark', swatchClass: 'backdrop-swatch--dark' },
-  { value: 'light', labelKey: 'graphicsBackdropLight', swatchClass: 'backdrop-swatch--light' },
-  { value: 'chroma', labelKey: 'graphicsBackdropChroma', swatchClass: 'backdrop-swatch--chroma' },
-];
+const showIngameImage = computed(
+  () => props.backdrop === 'ingame' && props.ingameAvailable && Boolean(props.backdropImageUrl),
+);
 
 const layout = computed(() => {
   if (!props.graphic) return null;
   return calculatePreviewLayout(stageWidth.value, props.graphic, 'full');
+});
+
+const stageContentStyle = computed(() => {
+  if (!layout.value) return undefined;
+  return {
+    width: `${layout.value.iframeWidth}px`,
+    height: `${layout.value.iframeHeight}px`,
+    transform: `translate(${layout.value.translateX}px, ${layout.value.translateY}px) scale(${layout.value.scale})`,
+  };
 });
 
 const onStageResize = (size: { width: number; height: number }) => {
@@ -113,16 +111,21 @@ watch(
           :style="{ height: `${layout.containerHeight}px` }"
         >
           <QResizeObserver @resize="onStageResize" />
+          <img
+            v-if="showIngameImage"
+            :src="backdropImageUrl"
+            class="dialog-preview-ingame-image"
+            alt=""
+            decoding="async"
+            :style="stageContentStyle"
+            @error="emit('backdrop-image-error')"
+          />
           <iframe
             :key="`${iframeUrl}-${reloadKey}`"
             :src="iframeUrl"
             class="dialog-preview-iframe"
             scrolling="no"
-            :style="{
-              width: `${layout.iframeWidth}px`,
-              height: `${layout.iframeHeight}px`,
-              transform: `translate(${layout.translateX}px, ${layout.translateY}px) scale(${layout.scale})`,
-            }"
+            :style="stageContentStyle"
             @load="isIframeLoading = false"
           />
           <div v-if="isIframeLoading" class="preview-loading-overlay">
@@ -133,24 +136,12 @@ watch(
 
       <div class="preview-dialog__footer">
         <div class="row items-center q-gutter-x-sm">
-          <div class="backdrop-switcher row items-center no-wrap">
-            <button
-              v-for="option in backdropOptions"
-              :key="option.value"
-              type="button"
-              class="backdrop-swatch"
-              :class="[
-                option.swatchClass,
-                { 'backdrop-swatch--active': backdrop === option.value },
-              ]"
-              :aria-label="t(option.labelKey)"
-              @click="emit('update:backdrop', option.value)"
-            >
-              <QTooltip class="glass-tooltip">
-                {{ t(option.labelKey) }}
-              </QTooltip>
-            </button>
-          </div>
+          <GraphicBackdropSwitcher
+            :model-value="backdrop"
+            :ingame-available="ingameAvailable"
+            size="md"
+            @update:model-value="emit('update:backdrop', $event)"
+          />
 
           <QBtn
             flat
@@ -195,7 +186,7 @@ watch(
   </QDialog>
 </template>
 
-<style scoped>
+<style scoped lang="scss">
 .preview-dialog-card {
   width: min(1120px, 94vw);
   max-width: 94vw;
@@ -243,6 +234,16 @@ watch(
   pointer-events: none;
 }
 
+.dialog-preview-ingame-image {
+  position: absolute;
+  top: 0;
+  left: 0;
+  object-fit: cover;
+  transform-origin: top left;
+  pointer-events: none;
+  user-select: none;
+}
+
 .preview-loading-overlay {
   position: absolute;
   inset: 0;
@@ -253,91 +254,12 @@ watch(
   pointer-events: none;
 }
 
-.preview-backdrop--checker {
-  background-image:
-    repeating-linear-gradient(
-      45deg,
-      #121212 25%,
-      transparent 25%,
-      transparent 75%,
-      #121212 75%,
-      #121212
-    ),
-    repeating-linear-gradient(45deg, #121212 25%, #1c1c20 25%, #1c1c20 75%, #121212 75%, #121212);
-  background-position:
-    0 0,
-    10px 10px;
-  background-size: 20px 20px;
-  background-color: #1c1c20;
-}
-
+.preview-backdrop--ingame,
 .preview-backdrop--dark {
   background-color: #0b0c10;
 }
 
 .preview-backdrop--light {
   background-color: #e6e9ef;
-}
-
-.preview-backdrop--chroma {
-  background-color: #00b140;
-}
-
-.backdrop-switcher {
-  gap: 5px;
-  height: 28px;
-  padding: 0 8px;
-  border-radius: 999px;
-  background: rgba(0, 0, 0, 0.24);
-  border: 1px solid var(--border-subtle);
-}
-
-.backdrop-swatch {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  border: 1.5px solid rgba(255, 255, 255, 0.25);
-  cursor: pointer;
-  padding: 0;
-  transition:
-    transform 120ms ease,
-    border-color 120ms ease,
-    box-shadow 120ms ease;
-}
-
-.backdrop-swatch:hover {
-  transform: scale(1.12);
-}
-
-.backdrop-swatch--active {
-  border-color: var(--q-primary);
-  box-shadow: 0 0 0 2px rgba(230, 107, 60, 0.35);
-}
-
-.backdrop-swatch--checker {
-  background-image:
-    linear-gradient(45deg, #3a3a42 25%, transparent 25%),
-    linear-gradient(-45deg, #3a3a42 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, #3a3a42 75%),
-    linear-gradient(-45deg, transparent 75%, #3a3a42 75%);
-  background-size: 8px 8px;
-  background-position:
-    0 0,
-    0 4px,
-    4px -4px,
-    -4px 0;
-  background-color: #1a1a20;
-}
-
-.backdrop-swatch--dark {
-  background-color: #0b0c10;
-}
-
-.backdrop-swatch--light {
-  background-color: #e6e9ef;
-}
-
-.backdrop-swatch--chroma {
-  background-color: #00b140;
 }
 </style>

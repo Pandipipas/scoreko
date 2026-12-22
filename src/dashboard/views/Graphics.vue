@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useHead } from '@unhead/vue';
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   GRAPHICS,
   buildGraphicUrl,
@@ -18,6 +18,8 @@ import { useNotify } from '../composables/useNotify';
 import { useDashboardUi } from '../composables/useDashboardUi';
 import { t } from '../i18n';
 import { useGraphicsSettingsStore } from '../stores/graphics-settings';
+import { usePacksStore } from '../stores/packs';
+import { useScoreboardStore } from '../stores/scoreboard';
 import { copyTextToClipboard } from '../util/clipboard';
 
 defineOptions({ name: 'GraphicsView' });
@@ -40,6 +42,8 @@ interface GraphicCardItem {
 useHead(() => ({ title: t('graphicsTitle') }));
 
 const graphicsStore = useGraphicsSettingsStore();
+const packsStore = usePacksStore();
+const scoreboardStore = useScoreboardStore();
 const ux = useDashboardUi();
 const { notifySuccess, notifyError } = useNotify();
 
@@ -49,9 +53,27 @@ const previewVisible = ref<Record<GraphicCardId, boolean>>({
   scoreboard: true,
   commentary: true,
 });
-const previewBackdrop = ref<PreviewBackdrop>('checker');
+const previewBackdrop = ref<PreviewBackdrop>('ingame');
 const copiedCardId = ref<GraphicCardId | null>(null);
 const expandedCardId = ref<GraphicCardId | null>(null);
+
+const activePackId = computed(() =>
+  packsStore.getInstalledPackIdByGameName(scoreboardStore.scoreboard.game),
+);
+
+const activePackIngameUrl = computed(() =>
+  activePackId.value ? packsStore.getLocalIngameUrl(activePackId.value) : '',
+);
+
+const ingameImageFailed = ref(false);
+
+watch(activePackIngameUrl, () => {
+  ingameImageFailed.value = false;
+});
+
+const hasIngameBackdrop = computed(
+  () => Boolean(activePackIngameUrl.value) && !ingameImageFailed.value,
+);
 
 let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -355,10 +377,13 @@ onBeforeUnmount(() => {
             :preview-visible="previewVisible[card.id]"
             :copied="copiedCardId === card.id"
             :backdrop="previewBackdrop"
+            :backdrop-image-url="activePackIngameUrl"
+            :ingame-available="hasIngameBackdrop"
             @update:skin-value="setThemeValue(card.id, $event)"
             @update:adaptation-value="setSkinValue(card.id, $event)"
             @update:preview-visible="previewVisible[card.id] = $event"
             @update:backdrop="previewBackdrop = $event"
+            @backdrop-image-error="ingameImageFailed = true"
             @copy="copyUrl(card)"
             @open-browser="openUrl(card)"
             @drag-start="onDragStart($event, card)"
@@ -375,8 +400,11 @@ onBeforeUnmount(() => {
       :url="expandedCard?.url ?? ''"
       :preview-url="expandedCard?.previewUrl ?? ''"
       :backdrop="previewBackdrop"
+      :backdrop-image-url="activePackIngameUrl"
+      :ingame-available="hasIngameBackdrop"
       :copied="expandedCard ? copiedCardId === expandedCard.id : false"
       @update:backdrop="previewBackdrop = $event"
+      @backdrop-image-error="ingameImageFailed = true"
       @copy="expandedCard && copyUrl(expandedCard)"
       @open-browser="expandedCard && openUrl(expandedCard)"
     />

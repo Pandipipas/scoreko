@@ -136,6 +136,10 @@ export default {
   commentaryTwitterInvalidChars: 'Invalid characters in Twitter handle',
   commentaryTwitterMaxLength: 'Twitter handle character limit exceeded',
 
+  graphicsBackdropDark: 'Dark background',
+  graphicsBackdropIngame: 'In-game preview',
+  graphicsBackdropIngameUnavailable: 'In-game preview (unavailable for current pack)',
+  graphicsBackdropLight: 'Light background',
   graphicsCommentary: 'Commentators',
   graphicsCopied: 'URL copied to clipboard',
   graphicsCopiedShort: 'Copied',
@@ -148,10 +152,6 @@ export default {
   graphicsOpenBrowser: 'Open in browser',
   graphicsPreviewModeFocus: 'Focus',
   graphicsPreviewModeFull: 'Full 16:9',
-  graphicsBackdropChecker: 'Transparent checkerboard',
-  graphicsBackdropDark: 'Dark background',
-  graphicsBackdropLight: 'Light background',
-  graphicsBackdropChroma: 'Chroma green (#00B140)',
   graphicsReloadPreview: 'Reload preview',
   graphicsExpandPreview: 'Expand preview',
   graphicsSampleActiveBanner:
