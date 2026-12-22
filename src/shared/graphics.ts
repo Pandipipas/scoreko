@@ -16,7 +16,7 @@ export interface GraphicConfig {
 }
 
 export type PreviewMode = 'focus' | 'full';
-export type PreviewBackdrop = 'checker' | 'dark' | 'light' | 'chroma';
+export type PreviewBackdrop = 'ingame' | 'dark' | 'light';
 
 export interface PreviewLayout {
   containerHeight: number;
