@@ -278,6 +278,7 @@ const onKeydown = (event: KeyboardEvent) => {
           outlined
           autofocus
           clearable
+          clear-value=""
           color="primary"
           :placeholder="t('commandPalettePlaceholder')"
           class="desk-field"

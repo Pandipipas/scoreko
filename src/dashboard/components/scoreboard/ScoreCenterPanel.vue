@@ -321,6 +321,7 @@ const handleClear = async () => {
                 outlined
                 autofocus
                 clearable
+                clear-value=""
                 color="primary"
                 :placeholder="t('scoreboardSearchGames')"
                 class="game-switcher-menu__input"

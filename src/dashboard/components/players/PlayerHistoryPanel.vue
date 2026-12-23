@@ -548,6 +548,7 @@ const openExternalUrl = (url: string | null | undefined) => {
                 dense
                 outlined
                 clearable
+                clear-value=""
                 class="col desk-field desk-field--compact filter-input"
                 :placeholder="t('playerHistoryFilterTournaments')"
               >
@@ -804,6 +805,7 @@ const openExternalUrl = (url: string | null | undefined) => {
                 dense
                 outlined
                 clearable
+                clear-value=""
                 class="desk-field desk-field--compact filter-input q-mb-sm"
                 :placeholder="t('playerHistoryFilterSets')"
               >

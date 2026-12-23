@@ -277,6 +277,7 @@ const resetBracketRound = () => {
         dense
         outlined
         clearable
+        clear-value=""
         debounce="300"
         color="primary"
         class="desk-field desk-field--compact"

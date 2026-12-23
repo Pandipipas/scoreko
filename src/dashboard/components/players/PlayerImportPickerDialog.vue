@@ -119,6 +119,7 @@ const confirmImport = () => {
             dense
             outlined
             clearable
+            clear-value=""
             debounce="120"
             color="primary"
             class="desk-field desk-field--compact q-mb-sm"
