@@ -1045,6 +1045,7 @@ onUnmounted(() => {
                     dense
                     outlined
                     clearable
+                    clear-value=""
                     debounce="120"
                     color="primary"
                     :placeholder="t('quickMatchesSearchPlaceholder')"

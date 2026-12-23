@@ -385,6 +385,7 @@ const columns = computed<QTableColumn<PlayerRow>[]>(() => [
               :placeholder="t('playersSearchPlaceholder')"
               class="players-search desk-field desk-field--compact"
               clearable
+              clear-value=""
             >
               <template #prepend>
                 <QIcon name="search" size="15px" />

@@ -290,6 +290,7 @@ const handleRefresh = async () => {
         dense
         outlined
         clearable
+        clear-value=""
         color="primary"
         :placeholder="t('quickMatchesSearchPlaceholder')"
         class="desk-field desk-field--compact queue-filters__search"

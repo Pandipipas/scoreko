@@ -805,6 +805,7 @@ const closeDialog = () => {
                     dense
                     color="primary"
                     clearable
+                    clear-value=""
                     class="desk-field"
                   />
                 </div>
