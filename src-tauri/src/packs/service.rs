@@ -141,18 +141,29 @@ impl PacksService {
             .await
     }
 
+    fn update_download_state_if_current(
+        &self,
+        pack_id: &str,
+        download_id: u64,
+        patch: DownloadStatePatch,
+    ) {
+        if self.active_downloads.is_current(pack_id, download_id) {
+            set_download_state(&self.replicants, pack_id, patch);
+        }
+    }
+
     pub async fn download_with_mode(
         &self,
         pack_id: &str,
         mode: PackDownloadMode,
     ) -> Result<Value, String> {
-        let Some(signal) = self.active_downloads.try_start(pack_id) else {
+        let Some((download_id, signal)) = self.active_downloads.try_start(pack_id) else {
             return Err(format!("Pack '{}' is already downloading", pack_id));
         };
 
-        set_download_state(
-            &self.replicants,
+        self.update_download_state_if_current(
             pack_id,
+            download_id,
             DownloadStatePatch {
                 status: Some("fetching-manifest".to_string()),
                 progress: Some(0),
@@ -161,18 +172,27 @@ impl PacksService {
         );
 
         let staging_root = self.packs_dir.join(".staging");
-        let staging_dir = staging_root.join(pack_id);
-        let backup_dir = staging_root.join(format!("{}.bak", pack_id));
+        let staging_dir = staging_root.join(format!("{}-{}", pack_id, download_id));
+        let backup_dir = staging_root.join(format!("{}-{}.bak", pack_id, download_id));
 
         let result = self
-            .run_download(pack_id, mode, &staging_dir, &backup_dir, &signal)
+            .run_download(
+                pack_id,
+                download_id,
+                mode,
+                &staging_dir,
+                &backup_dir,
+                &signal,
+            )
             .await;
-        self.active_downloads.remove(pack_id);
 
         match result {
-            Ok(payload) => Ok(payload),
+            Ok(payload) => {
+                self.active_downloads.remove(pack_id, download_id);
+                Ok(payload)
+            }
             Err(err) => {
-                // wipe temp staging files on error, but leave any installed pack alone
+                // wipe this attempt's temp staging files, leaving installed packs and newer attempts alone
                 if tokio::fs::try_exists(&staging_dir).await.unwrap_or(false) {
                     if let Err(rm_err) = tokio::fs::remove_dir_all(&staging_dir).await {
                         error!(
@@ -193,29 +213,33 @@ impl PacksService {
                     let action_str = mode.label();
                     info!("{} cancelled for '{}'", action_str, pack_id);
 
-                    set_download_state(
-                        &self.replicants,
-                        pack_id,
-                        DownloadStatePatch {
-                            status: Some("idle".to_string()),
-                            progress: Some(0),
-                            error: Some(None),
-                        },
-                    );
+                    if !self.active_downloads.is_active(pack_id) {
+                        set_download_state(
+                            &self.replicants,
+                            pack_id,
+                            DownloadStatePatch {
+                                status: Some("idle".to_string()),
+                                progress: Some(0),
+                                error: Some(None),
+                            },
+                        );
+                    }
+                    self.active_downloads.remove(pack_id, download_id);
 
                     Err(format!("{} cancelled", action_str))
                 } else {
                     let message = err.to_string();
                     error!("Failed {} '{}': {}", mode.verb(), pack_id, message);
-                    set_download_state(
-                        &self.replicants,
+                    self.update_download_state_if_current(
                         pack_id,
+                        download_id,
                         DownloadStatePatch {
                             status: Some("error".to_string()),
                             progress: None,
                             error: Some(Some(message.clone())),
                         },
                     );
+                    self.active_downloads.remove(pack_id, download_id);
                     Err(message)
                 }
             }
@@ -225,6 +249,7 @@ impl PacksService {
     async fn run_download(
         &self,
         pack_id: &str,
+        download_id: u64,
         mode: PackDownloadMode,
         staging_dir: &Path,
         backup_dir: &Path,
@@ -273,9 +298,9 @@ impl PacksService {
             .await
             .map_err(|e| DownloadError::Io(e.to_string()))?;
 
-        set_download_state(
-            &self.replicants,
+        self.update_download_state_if_current(
             pack_id,
+            download_id,
             DownloadStatePatch {
                 status: Some("downloading".to_string()),
                 progress: Some(2),
@@ -353,10 +378,10 @@ impl PacksService {
                     .await?;
 
                     if !saved {
-                        warn!(
-                            "Character image missing for '{}/{}'; using placeholder",
+                        return Err(DownloadError::Validation(format!(
+                            "Missing character image for '{}/{}'",
                             pack_id, character.slug
-                        );
+                        )));
                     }
                 }
 
@@ -366,9 +391,9 @@ impl PacksService {
                 } else {
                     98
                 };
-                set_download_state(
-                    &self.replicants,
+                self.update_download_state_if_current(
                     pack_id,
+                    download_id,
                     DownloadStatePatch {
                         status: None,
                         progress: Some(progress),
@@ -382,11 +407,15 @@ impl PacksService {
             .try_for_each(|()| async { Ok(()) })
             .await?;
 
-        if signal.is_aborted() {
+        if signal.is_aborted() || !self.active_downloads.is_current(pack_id, download_id) {
             return Err(DownloadError::Aborted);
         }
 
         swap_staging_into_pack_dir(staging_dir, &pack_dir, backup_dir).await?;
+
+        if signal.is_aborted() || !self.active_downloads.is_current(pack_id, download_id) {
+            return Err(DownloadError::Aborted);
+        }
 
         let _ = self.replicants.mutate("installedPacks", |val| {
             let mut current =
@@ -418,9 +447,9 @@ impl PacksService {
             );
         }
 
-        set_download_state(
-            &self.replicants,
+        self.update_download_state_if_current(
             pack_id,
+            download_id,
             DownloadStatePatch {
                 status: Some("done".to_string()),
                 progress: Some(100),
@@ -560,7 +589,20 @@ impl PacksService {
     }
 
     pub fn cancel_download(&self, pack_id: &str) -> bool {
-        self.active_downloads.abort(pack_id)
+        if self.active_downloads.abort(pack_id) {
+            set_download_state(
+                &self.replicants,
+                pack_id,
+                DownloadStatePatch {
+                    status: Some("idle".to_string()),
+                    progress: Some(0),
+                    error: Some(None),
+                },
+            );
+            true
+        } else {
+            false
+        }
     }
 }
 
@@ -745,9 +787,222 @@ mod tests {
             .get_typed::<Vec<String>>("installedPacks")
             .unwrap_or_default();
         assert_eq!(installed, vec!["sf6".to_string()]);
-        assert!(!packs_dir.join(".staging").join("sf6").exists());
+        let staging_dir = packs_dir.join(".staging");
+        assert!(!staging_dir.exists() || std::fs::read_dir(&staging_dir).unwrap().next().is_none());
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn corrupt_character_update_aborts_and_preserves_working_pack() {
+        use axum::{http::StatusCode, routing::get, Router};
+        use tokio::net::TcpListener;
+
+        let valid_bytes = b"ryu-v2-expected";
+        let manifest = PackManifest {
+            id: "sf6".to_string(),
+            name: "Street Fighter 6".to_string(),
+            game_version: "2.0.0".to_string(),
+            palette: PackPalette {
+                start: "#000".to_string(),
+                end: "#fff".to_string(),
+            },
+            default_pair: None,
+            characters: vec![PackCharacter {
+                name: "Ryu".to_string(),
+                slug: "ryu".to_string(),
+                dlc: Some(false),
+                size_bytes: valid_bytes.len() as u64,
+                sha256: Some(sha256_hex(valid_bytes)),
+                thumb_sha256: None,
+            }],
+        };
+        let manifest_json = serde_json::to_string(&manifest).unwrap();
+
+        let mock_router = Router::new()
+            .route(
+                "/owner/repo/raw/branch/main/sf6/manifest.json",
+                get({
+                    let body = manifest_json.clone();
+                    move || {
+                        let body = body.clone();
+                        async move { (StatusCode::OK, body) }
+                    }
+                }),
+            )
+            .route(
+                "/owner/repo/raw/branch/main/sf6/characters/ryu.webp",
+                get(|| async { (StatusCode::OK, b"corrupted-bytes".as_slice()) }),
+            );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, mock_router).await;
+        });
+
+        let root = create_temp_dir("corrupt-update");
+        let replicants = Arc::new(
+            ReplicantStore::new(root.join("replicants"), &BundleConfig::default()).unwrap(),
+        );
+        let packs_dir = root.join("packs");
+        let sf6_dir = packs_dir.join("sf6");
+        std::fs::create_dir_all(sf6_dir.join("characters")).unwrap();
+        std::fs::write(sf6_dir.join("manifest.json"), b"{\"version\":\"1.0.0\"}").unwrap();
+        std::fs::write(sf6_dir.join("characters").join("ryu.webp"), b"ryu-v1").unwrap();
+
+        replicants
+            .set_typed("installedPacks", &vec!["sf6".to_string()])
+            .unwrap();
+        replicants
+            .set_typed(
+                "packsConfig",
+                &PacksConfig {
+                    base_url: format!("http://{}", addr),
+                    owner: "owner".to_string(),
+                    repo: "repo".to_string(),
+                    branch: "main".to_string(),
+                },
+            )
+            .unwrap();
+
+        let service =
+            PacksService::new(replicants.clone(), packs_dir.clone()).with_retry_delay_ms(0);
+        let err = service.download("sf6", true).await.unwrap_err();
+        assert!(
+            err.contains("SHA-256 mismatch"),
+            "unexpected error: {}",
+            err
+        );
+
+        assert_eq!(
+            std::fs::read(sf6_dir.join("characters").join("ryu.webp")).unwrap(),
+            b"ryu-v1"
+        );
+        let states = replicants
+            .get_typed::<BTreeMap<String, PackDownloadState>>("downloadStates")
+            .unwrap_or_default();
+        assert_eq!(states.get("sf6").map(|s| s.status.as_str()), Some("error"));
+
+        let staging_dir = packs_dir.join(".staging");
+        assert!(!staging_dir.exists() || std::fs::read_dir(&staging_dir).unwrap().next().is_none());
+
+        let _ = std::fs::remove_dir_all(&root);
+        server_handle.abort();
+    }
+
+    #[tokio::test]
+    async fn cancel_and_immediate_reinstall_does_not_clobber_new_download() {
+        use axum::{http::StatusCode, routing::get, Router};
+        use std::sync::atomic::AtomicUsize;
+        use tokio::net::TcpListener;
+        use tokio::sync::Notify;
+
+        let ryu_bytes = b"ryu-valid-bytes";
+        let manifest = PackManifest {
+            id: "sf6".to_string(),
+            name: "Street Fighter 6".to_string(),
+            game_version: "1.0.0".to_string(),
+            palette: PackPalette {
+                start: "#000".to_string(),
+                end: "#fff".to_string(),
+            },
+            default_pair: None,
+            characters: vec![PackCharacter {
+                name: "Ryu".to_string(),
+                slug: "ryu".to_string(),
+                dlc: Some(false),
+                size_bytes: ryu_bytes.len() as u64,
+                sha256: Some(sha256_hex(ryu_bytes)),
+                thumb_sha256: None,
+            }],
+        };
+        let manifest_json = serde_json::to_string(&manifest).unwrap();
+        let first_req_started = Arc::new(Notify::new());
+        let first_req_hits = Arc::new(AtomicUsize::new(0));
+
+        let mock_router = Router::new()
+            .route(
+                "/owner/repo/raw/branch/main/sf6/manifest.json",
+                get({
+                    let body = manifest_json.clone();
+                    move || {
+                        let body = body.clone();
+                        async move { (StatusCode::OK, body) }
+                    }
+                }),
+            )
+            .route(
+                "/owner/repo/raw/branch/main/sf6/characters/ryu.webp",
+                get({
+                    let started = first_req_started.clone();
+                    let hits = first_req_hits.clone();
+                    move || {
+                        let started = started.clone();
+                        let hits = hits.clone();
+                        async move {
+                            let n = hits.fetch_add(1, Ordering::SeqCst);
+                            if n == 0 {
+                                started.notify_one();
+                                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                            }
+                            (StatusCode::OK, ryu_bytes.as_slice())
+                        }
+                    }
+                }),
+            );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, mock_router).await;
+        });
+
+        let root = create_temp_dir("cancel-reinstall");
+        let replicants = Arc::new(
+            ReplicantStore::new(root.join("replicants"), &BundleConfig::default()).unwrap(),
+        );
+        let packs_dir = root.join("packs");
+        replicants
+            .set_typed(
+                "packsConfig",
+                &PacksConfig {
+                    base_url: format!("http://{}", addr),
+                    owner: "owner".to_string(),
+                    repo: "repo".to_string(),
+                    branch: "main".to_string(),
+                },
+            )
+            .unwrap();
+
+        let service = Arc::new(
+            PacksService::new(replicants.clone(), packs_dir.clone()).with_retry_delay_ms(0),
+        );
+
+        let svc1 = service.clone();
+        let first_task = tokio::spawn(async move { svc1.download("sf6", false).await });
+
+        first_req_started.notified().await;
+        assert!(service.cancel_download("sf6"));
+
+        let svc2 = service.clone();
+        let second_task = tokio::spawn(async move { svc2.download("sf6", false).await });
+
+        let (first_res, second_res) = tokio::join!(first_task, second_task);
+        assert!(first_res.unwrap().is_err());
+        assert!(second_res.unwrap().is_ok());
+
+        assert_eq!(
+            std::fs::read(packs_dir.join("sf6").join("characters").join("ryu.webp")).unwrap(),
+            ryu_bytes
+        );
+        let states = replicants
+            .get_typed::<BTreeMap<String, PackDownloadState>>("downloadStates")
+            .unwrap_or_default();
+        assert_eq!(states.get("sf6").map(|s| s.status.as_str()), Some("done"));
+
+        let _ = std::fs::remove_dir_all(&root);
+        server_handle.abort();
     }
 
     #[tokio::test]
