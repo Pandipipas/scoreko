@@ -3,10 +3,12 @@ import type { PacksConfig } from '@/types/schemas';
 export type { PacksConfig };
 
 const getPackRawUrl = (config: PacksConfig, repoPath: string): string => {
+  const cleanPath = repoPath.replace(/^\/+/, '');
   if (config.baseUrl.includes('github.com')) {
-    return `https://raw.githubusercontent.com/${config.owner}/${config.repo}/${config.branch}/${repoPath}`;
+    return `https://raw.githubusercontent.com/${config.owner}/${config.repo}/${config.branch}/${cleanPath}`;
   }
-  return `${config.baseUrl}/${config.owner}/${config.repo}/raw/branch/${config.branch}/${repoPath}`;
+  const baseUrl = config.baseUrl.replace(/\/+$/, '');
+  return `${baseUrl}/${config.owner}/${config.repo}/raw/branch/${config.branch}/${cleanPath}`;
 };
 
 export const getPackLogoUrl = (config: PacksConfig, packId: string): string =>

@@ -90,33 +90,65 @@ impl DownloadAbortSignal {
 }
 
 #[derive(Default)]
+struct ActiveDownloadsState {
+    next_id: u64,
+    controllers: HashMap<String, (u64, DownloadAbortController)>,
+}
+
+#[derive(Default)]
 pub struct ActiveDownloads {
-    controllers: Mutex<HashMap<String, DownloadAbortController>>,
+    state: Mutex<ActiveDownloadsState>,
 }
 
 impl ActiveDownloads {
     pub fn new() -> Self {
-        Self {
-            controllers: Mutex::new(HashMap::new()),
-        }
+        Self::default()
     }
 
-    pub fn try_start(&self, pack_id: &str) -> Option<DownloadAbortSignal> {
-        let mut guard = self.controllers.lock();
-        if guard.contains_key(pack_id) {
+    pub fn try_start(&self, pack_id: &str) -> Option<(u64, DownloadAbortSignal)> {
+        let mut guard = self.state.lock();
+        if guard.controllers.contains_key(pack_id) {
             return None;
         }
+        guard.next_id += 1;
+        let download_id = guard.next_id;
         let (controller, signal) = DownloadAbortController::new();
-        guard.insert(pack_id.to_string(), controller);
-        Some(signal)
+        guard
+            .controllers
+            .insert(pack_id.to_string(), (download_id, controller));
+        Some((download_id, signal))
     }
 
-    pub fn remove(&self, pack_id: &str) {
-        self.controllers.lock().remove(pack_id);
+    pub fn is_active(&self, pack_id: &str) -> bool {
+        self.state.lock().controllers.contains_key(pack_id)
+    }
+
+    pub fn is_current(&self, pack_id: &str, download_id: u64) -> bool {
+        self.state
+            .lock()
+            .controllers
+            .get(pack_id)
+            .map(|(id, _)| *id == download_id)
+            .unwrap_or(false)
+    }
+
+    pub fn remove(&self, pack_id: &str, download_id: u64) -> bool {
+        let mut guard = self.state.lock();
+        let matches = guard
+            .controllers
+            .get(pack_id)
+            .map(|(id, _)| *id == download_id)
+            .unwrap_or(false);
+        if matches {
+            guard.controllers.remove(pack_id);
+            true
+        } else {
+            false
+        }
     }
 
     pub fn abort(&self, pack_id: &str) -> bool {
-        if let Some(controller) = self.controllers.lock().remove(pack_id) {
+        if let Some((_, controller)) = self.state.lock().controllers.remove(pack_id) {
             controller.abort();
             true
         } else {
@@ -372,6 +404,8 @@ pub async fn try_save_image<F>(
 where
     F: Fn(&str, &str) -> String,
 {
+    let mut last_validation_err: Option<DownloadError> = None;
+
     for &ext in extensions {
         if let Some(sig) = signal {
             if sig.is_aborted() {
@@ -389,17 +423,15 @@ where
         let buffer = match main_res {
             Ok(buf) => buf,
             Err(DownloadError::Aborted) => return Err(DownloadError::Aborted),
-            Err(DownloadError::Network(err)) => {
-                // don't keep trying other extensions if the connection itself failed
-                return Err(DownloadError::Network(err));
-            }
-            Err(_) => continue,
+            Err(DownloadError::Http { status: 404, .. }) => continue,
+            Err(err) => return Err(err),
         };
 
         let thumb_buffer = match thumb_res {
             Ok(buf) => Some(buf),
             Err(DownloadError::Aborted) => return Err(DownloadError::Aborted),
-            Err(_) => None,
+            Err(DownloadError::Http { status: 404, .. }) => None,
+            Err(err) => return Err(err),
         };
 
         let total_size =
@@ -407,6 +439,10 @@ where
 
         if let Some(exp_size) = expected_size {
             if exp_size > 0 && total_size != exp_size {
+                last_validation_err = Some(DownloadError::Validation(format!(
+                    "Size mismatch for '{}': expected {} bytes, got {}",
+                    filename, exp_size, total_size
+                )));
                 continue;
             }
         }
@@ -415,6 +451,10 @@ where
             if !exp_sha.is_empty() {
                 let hash = sha256_hex(&buffer);
                 if !hash.eq_ignore_ascii_case(exp_sha) {
+                    last_validation_err = Some(DownloadError::Validation(format!(
+                        "SHA-256 mismatch for '{}'",
+                        filename
+                    )));
                     continue;
                 }
             }
@@ -423,10 +463,18 @@ where
         if let Some(exp_thumb_sha) = expected_thumb_sha256 {
             if !exp_thumb_sha.is_empty() {
                 let Some(ref tb) = thumb_buffer else {
+                    last_validation_err = Some(DownloadError::Validation(format!(
+                        "Missing thumbnail for '{}'",
+                        filename
+                    )));
                     continue;
                 };
                 let thumb_hash = sha256_hex(tb);
                 if !thumb_hash.eq_ignore_ascii_case(exp_thumb_sha) {
+                    last_validation_err = Some(DownloadError::Validation(format!(
+                        "Thumbnail SHA-256 mismatch for '{}'",
+                        filename
+                    )));
                     continue;
                 }
             }
@@ -447,6 +495,10 @@ where
         return Ok(true);
     }
 
+    if let Some(err) = last_validation_err {
+        return Err(err);
+    }
+
     Ok(false)
 }
 
@@ -457,17 +509,158 @@ mod tests {
     #[test]
     fn active_downloads_try_start_prevents_concurrent_same_pack() {
         let active = ActiveDownloads::new();
-        let sig1 = active.try_start("sf6");
-        assert!(sig1.is_some());
+        let (id1, sig1) = active.try_start("sf6").unwrap();
+        assert!(active.is_active("sf6"));
+        assert!(active.is_current("sf6", id1));
         assert!(active.try_start("sf6").is_none());
         assert!(active.try_start("tekken8").is_some());
 
         assert!(active.abort("sf6"));
-        assert!(sig1.unwrap().is_aborted());
-        assert!(active.try_start("sf6").is_some());
+        assert!(sig1.is_aborted());
+        assert!(!active.is_active("sf6"));
+        assert!(!active.is_current("sf6", id1));
 
-        active.remove("sf6");
+        let (id2, _sig2) = active.try_start("sf6").unwrap();
+        assert_ne!(id1, id2);
+        // stale remove from the aborted attempt must not evict the new download
+        assert!(!active.remove("sf6", id1));
+        assert!(active.is_current("sf6", id2));
+
+        assert!(active.remove("sf6", id2));
+        assert!(!active.is_active("sf6"));
         assert!(active.try_start("sf6").is_some());
+    }
+
+    #[tokio::test]
+    async fn try_save_image_fails_on_server_error_and_integrity_mismatch() {
+        use axum::{http::StatusCode, routing::get, Router};
+        use std::time::{SystemTime, UNIX_EPOCH};
+        use tokio::net::TcpListener;
+
+        let mock_router = Router::new()
+            .route(
+                "/500.webp",
+                get(|| async { StatusCode::INTERNAL_SERVER_ERROR }),
+            )
+            .route("/500-thumb.webp", get(|| async { StatusCode::NOT_FOUND }))
+            .route(
+                "/ok.webp",
+                get(|| async { (StatusCode::OK, b"real-image".as_slice()) }),
+            )
+            .route(
+                "/ok-thumb.webp",
+                get(|| async { (StatusCode::OK, b"real-thumb".as_slice()) }),
+            )
+            .route(
+                "/thumb500.webp",
+                get(|| async { (StatusCode::OK, b"real-image".as_slice()) }),
+            )
+            .route(
+                "/thumb500-thumb.webp",
+                get(|| async { StatusCode::INTERNAL_SERVER_ERROR }),
+            );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, mock_router).await;
+        });
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dest = std::env::temp_dir().join(format!(
+            "scoreko-downloader-test-{}-{}",
+            std::process::id(),
+            nanos
+        ));
+        std::fs::create_dir_all(&dest).unwrap();
+
+        let client = PackHttpClient::new();
+
+        let err = try_save_image(
+            &client,
+            &dest,
+            "ryu",
+            &["webp"],
+            |ext, suffix| format!("http://{}/500{}.{}", addr, suffix, ext),
+            None,
+            None,
+            None,
+            None,
+            0,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.status(), Some(500));
+
+        let err = try_save_image(
+            &client,
+            &dest,
+            "ryu",
+            &["webp"],
+            |ext, suffix| format!("http://{}/thumb500{}.{}", addr, suffix, ext),
+            None,
+            None,
+            None,
+            None,
+            0,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.status(), Some(500));
+
+        let err = try_save_image(
+            &client,
+            &dest,
+            "ryu",
+            &["webp"],
+            |ext, suffix| format!("http://{}/ok{}.{}", addr, suffix, ext),
+            None,
+            Some(999),
+            None,
+            None,
+            0,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, DownloadError::Validation(_)));
+
+        let err = try_save_image(
+            &client,
+            &dest,
+            "ryu",
+            &["webp"],
+            |ext, suffix| format!("http://{}/ok{}.{}", addr, suffix, ext),
+            None,
+            None,
+            Some("deadbeef"),
+            None,
+            0,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, DownloadError::Validation(_)));
+
+        let err = try_save_image(
+            &client,
+            &dest,
+            "ryu",
+            &["webp"],
+            |ext, suffix| format!("http://{}/ok{}.{}", addr, suffix, ext),
+            None,
+            None,
+            Some(&sha256_hex(b"real-image")),
+            Some("deadbeef"),
+            0,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, DownloadError::Validation(_)));
+
+        let _ = std::fs::remove_dir_all(&dest);
+        server_handle.abort();
     }
 
     #[tokio::test]

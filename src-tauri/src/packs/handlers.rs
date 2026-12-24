@@ -1,14 +1,10 @@
-use std::collections::BTreeMap;
-
 use serde_json::{json, Value};
 use tracing::error;
 
 use crate::packs::registry::check_for_updates;
 use crate::packs::service::{PackDownloadMode, PacksService};
 use crate::packs::validation::validate_pack_id_in_dir;
-use crate::packs::{
-    get_manifest_url, get_registry_url, PackDownloadState, PackManifest, PackRegistry,
-};
+use crate::packs::{get_manifest_url, get_registry_url, PackManifest, PackRegistry};
 use crate::RpcResponse;
 
 fn extract_pack_id(params: &Value) -> Option<&str> {
@@ -112,15 +108,7 @@ fn ensure_pack_not_busy(
     pack_id: &str,
     operation: &str,
 ) -> Result<(), String> {
-    let download_states = service
-        .replicants
-        .get_typed::<BTreeMap<String, PackDownloadState>>("downloadStates")
-        .unwrap_or_default();
-    if download_states
-        .get(pack_id)
-        .map(|s| s.status == "downloading" || s.status == "fetching-manifest")
-        .unwrap_or(false)
-    {
+    if service.active_downloads.is_active(pack_id) {
         return Err(format!(
             "Pack \"{}\" {} already in progress",
             pack_id, operation
