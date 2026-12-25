@@ -21,6 +21,7 @@
   </p>
 
   <p>
+    <a href="https://github.com/Pandipipas/scoreko/actions/workflows/ci.yml?query=branch%3Adev"><img src="https://img.shields.io/github/actions/workflow/status/Pandipipas/scoreko/ci.yml?branch=dev&style=for-the-badge&label=CI" alt="CI Status"></a>
     <a href="https://github.com/Pandipipas/scoreko/releases/latest"><img src="https://img.shields.io/github/v/release/Pandipipas/scoreko?style=for-the-badge" alt="Latest Release"></a>
     <a href="https://github.com/Pandipipas/scoreko/issues"><img src="https://img.shields.io/github/issues/Pandipipas/scoreko.svg?style=for-the-badge" alt="Issues"></a>
     <a href="https://github.com/Pandipipas/scoreko/blob/main/LICENSE"><img src="https://img.shields.io/github/license/Pandipipas/scoreko.svg?style=for-the-badge" alt="GPL-3.0 License"></a>
@@ -93,7 +94,7 @@ It ships as a standalone desktop app for **Windows** and **Linux**, runs its own
   <img src="docs/assets/screenshots/player-profile.png" alt="Player Profile & Match History" width="100%">
 </details>
 
-<details>
+<details open>
   <summary><b>Scoreboard Overlay</b></summary>
   <br />
   <img src="docs/assets/screenshots/scoreboard-overlay.png" alt="Scoreboard Overlay" width="100%">
