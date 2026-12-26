@@ -108,6 +108,7 @@ impl AppState {
             crate::brand::DEFAULT_GITHUB_OWNER,
             crate::brand::DEFAULT_GITHUB_REPO,
             paths.pending_changelog_path.clone(),
+            Some(replicants.clone()),
         ));
         let shortcuts_service = Arc::new(GlobalShortcutService::new(
             replicants.clone(),
