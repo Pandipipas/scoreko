@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
 use parking_lot::RwLock;
@@ -12,7 +13,7 @@ use tokio::sync::{broadcast, Mutex as AsyncMutex};
 use tracing::{debug, error, warn};
 
 use crate::config::BundleConfig;
-use crate::util::fs::write_atomic;
+use crate::util::fs::{backup_corrupt_file, read_to_string_with_retry, write_atomic};
 
 const SCHEMA_ATTACHED_BRACKET: &str = include_str!("../../schemas/attachedBracket.json");
 const SCHEMA_AVAILABLE_UPDATES: &str = include_str!("../../schemas/availableUpdates.json");
@@ -200,21 +201,53 @@ impl ReplicantStore {
             let value = if spec.persistent {
                 let file_path = Self::file_path_for(&replicants_dir, spec.name)?;
                 if file_path.is_file() {
-                    match fs::read_to_string(&file_path)
-                        .ok()
-                        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-                    {
-                        Some(loaded) => loaded,
-                        None => {
+                    match read_to_string_with_retry(&file_path, 3, Duration::from_millis(50)) {
+                        Ok(raw) => match serde_json::from_str::<Value>(&raw) {
+                            Ok(loaded) => loaded,
+                            Err(parse_err) => {
+                                let backup_path =
+                                    backup_corrupt_file(&file_path).with_context(|| {
+                                        format!(
+                                            "Failed to back up corrupted replicant file {:?} ({})",
+                                            file_path, parse_err
+                                        )
+                                    })?;
+                                warn!(
+                                    "Corrupted replicant file {:?} ({}); backed up to {:?} and resetting to default",
+                                    file_path, parse_err, backup_path
+                                );
+                                Self::write_replicant_file_sync(
+                                    &file_path,
+                                    &serde_json::to_string_pretty(&spec.default_value)?,
+                                )?;
+                                spec.default_value.clone()
+                            }
+                        },
+                        Err(io_err) if io_err.kind() == std::io::ErrorKind::InvalidData => {
+                            let backup_path =
+                                backup_corrupt_file(&file_path).with_context(|| {
+                                    format!(
+                                        "Failed to back up non-UTF8 replicant file {:?} ({})",
+                                        file_path, io_err
+                                    )
+                                })?;
                             warn!(
-                                "Corrupted or unreadable replicant file {:?}; resetting to default",
-                                file_path
+                                "Unreadable (non-UTF8) replicant file {:?} ({}); backed up to {:?} and resetting to default",
+                                file_path, io_err, backup_path
                             );
                             Self::write_replicant_file_sync(
                                 &file_path,
                                 &serde_json::to_string_pretty(&spec.default_value)?,
                             )?;
                             spec.default_value.clone()
+                        }
+                        Err(io_err) => {
+                            return Err(io_err).with_context(|| {
+                                format!(
+                                    "Failed to read replicant file {:?}; refusing to overwrite with default",
+                                    file_path
+                                )
+                            });
                         }
                     }
                 } else {
@@ -772,6 +805,42 @@ mod tests {
                 path
             );
         }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn backs_up_corrupt_players_file_before_resetting_to_default() {
+        let dir = create_temp_replicants_dir("corrupt_players");
+        let players_path = dir.join("players.json");
+        let broken_json = r#"{"p1":{"gamertag":"Daigo""#;
+        fs::write(&players_path, broken_json).unwrap();
+
+        let store = ReplicantStore::new(dir.clone(), &BundleConfig::default()).unwrap();
+        assert_eq!(store.get("players"), Some(json!({})));
+
+        let backup_path = dir.join("players.json.corrupt");
+        assert!(backup_path.is_file());
+        assert_eq!(fs::read_to_string(&backup_path).unwrap(), broken_json);
+        assert_eq!(fs::read_to_string(&players_path).unwrap().trim(), "{}");
+
+        // Second corruption should keep the first .corrupt backup intact
+        fs::write(&players_path, "{still-broken").unwrap();
+        let store2 = ReplicantStore::new(dir.clone(), &BundleConfig::default()).unwrap();
+        assert_eq!(store2.get("players"), Some(json!({})));
+        assert_eq!(fs::read_to_string(&backup_path).unwrap(), broken_json);
+
+        let corrupt_files: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| {
+                e.file_name()
+                    .to_str()
+                    .map(|n| n.starts_with("players.json.") && n.ends_with(".corrupt"))
+                    .unwrap_or(false)
+            })
+            .collect();
+        assert_eq!(corrupt_files.len(), 2);
 
         let _ = fs::remove_dir_all(&dir);
     }

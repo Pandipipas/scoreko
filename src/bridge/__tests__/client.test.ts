@@ -234,5 +234,143 @@ describe('bridge client', () => {
         vi.useRealTimers();
       }
     });
+
+    it('keeps failed HTTP PUT edits dirty across reconnect init and retries them', async () => {
+      const spyError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const fetchMock = vi.mocked(fetch);
+      fetchMock.mockRejectedValueOnce(new Error('network down'));
+
+      try {
+        const rep = useReplicant<{ count: number }>('failedPutRep', {
+          defaultValue: { count: 0 },
+          debounceMs: 0,
+        });
+
+        handleWsMessage({
+          type: 'init',
+          replicants: { failedPutRep: { count: 1 } },
+        });
+        expect(rep.data).toEqual({ count: 1 });
+
+        rep.data!.count = 2;
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(rep.changed).toBe(true);
+        expect(rep.data).toEqual({ count: 2 });
+
+        // Server reconnect init still carries the old value; local edit must not revert.
+        handleWsMessage({
+          type: 'init',
+          replicants: { failedPutRep: { count: 1 } },
+        });
+
+        expect(rep.data).toEqual({ count: 2 });
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(fetchMock).toHaveBeenLastCalledWith(
+          '/api/replicants/failedPutRep',
+          expect.objectContaining({
+            method: 'PUT',
+            body: JSON.stringify({ count: 2 }),
+          }),
+        );
+
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(rep.changed).toBe(false);
+      } finally {
+        spyError.mockRestore();
+      }
+    });
+
+    it('keeps non-OK HTTP PUT responses dirty and retries on reconnect init', async () => {
+      const spyError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const fetchMock = vi.mocked(fetch);
+      fetchMock.mockResolvedValueOnce({
+        ok: false,
+        status: 500,
+        json: async () => ({ ok: false }),
+        text: async () => 'error',
+      } as Response);
+
+      try {
+        const rep = useReplicant<{ count: number }>('http500Rep', {
+          defaultValue: { count: 0 },
+          debounceMs: 0,
+        });
+
+        handleWsMessage({
+          type: 'init',
+          replicants: { http500Rep: { count: 10 } },
+        });
+
+        rep.data!.count = 11;
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(rep.changed).toBe(true);
+
+        handleWsMessage({
+          type: 'init',
+          replicants: { http500Rep: { count: 10 } },
+        });
+
+        expect(rep.data).toEqual({ count: 11 });
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(rep.changed).toBe(false);
+      } finally {
+        spyError.mockRestore();
+      }
+    });
+
+    it('falls back to HTTP PUT when ws.send throws', async () => {
+      const spyError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const OriginalWs = globalThis.WebSocket;
+      class ThrowingWebSocket {
+        static readonly CONNECTING = 0;
+        static readonly OPEN = 1;
+        static readonly CLOSING = 2;
+        static readonly CLOSED = 3;
+        readyState = ThrowingWebSocket.OPEN;
+        addEventListener() {}
+        removeEventListener() {}
+        send() {
+          throw new Error('socket closing');
+        }
+        close() {}
+      }
+
+      try {
+        vi.resetModules();
+        vi.stubGlobal('WebSocket', ThrowingWebSocket);
+        const freshClient = await import('../client');
+        const rep = freshClient.useReplicant<{ score: number }>('wsThrowRep', {
+          defaultValue: { score: 0 },
+          debounceMs: 0,
+        });
+
+        rep.data!.score = 5;
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(fetch).toHaveBeenCalledWith(
+          '/api/replicants/wsThrowRep',
+          expect.objectContaining({
+            method: 'PUT',
+            body: JSON.stringify({ score: 5 }),
+          }),
+        );
+        expect(rep.changed).toBe(false);
+      } finally {
+        vi.stubGlobal('WebSocket', OriginalWs);
+        vi.resetModules();
+        spyError.mockRestore();
+      }
+    });
   });
 });
