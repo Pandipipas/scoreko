@@ -84,6 +84,12 @@ impl PacksService {
         self
     }
 
+    #[cfg(test)]
+    pub fn with_fallback_base_url(mut self, fallback_base_url: Option<String>) -> Self {
+        self.fallback_base_url = fallback_base_url;
+        self
+    }
+
     pub fn packs_config(&self) -> PacksConfig {
         self.replicants
             .get_typed::<PacksConfig>("packsConfig")
@@ -1305,4 +1311,250 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[test]
+    fn fallback_config_only_activates_for_default_primary() {
+        let root = create_temp_dir("fallback-policy");
+        let replicants = Arc::new(
+            ReplicantStore::new(root.join("replicants"), &BundleConfig::default()).unwrap(),
+        );
+        let service = PacksService::new(replicants, root.join("packs"));
+
+        let default_primary = PacksConfig::default();
+        assert_eq!(default_primary.base_url, DEFAULT_PACKS_REPO_BASE_URL);
+        let fallback = service.fallback_config(&default_primary).unwrap();
+        assert_eq!(fallback.base_url, FALLBACK_PACKS_REPO_BASE_URL);
+        assert_eq!(fallback.owner, default_primary.owner);
+        assert_eq!(fallback.repo, default_primary.repo);
+        assert_eq!(fallback.branch, default_primary.branch);
+
+        let custom_override = PacksConfig {
+            base_url: "https://mirror.example.com/".to_string(),
+            ..default_primary
+        };
+        assert!(service.fallback_config(&custom_override).is_none());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn fetch_repo_json_falls_back_and_recovers_packs_config_replicant() {
+        use axum::{http::StatusCode, routing::get, Router};
+        use std::sync::atomic::AtomicBool;
+        use tokio::net::TcpListener;
+
+        let primary_up = Arc::new(AtomicBool::new(false));
+        let registry_body = serde_json::to_string(&crate::packs::PackRegistry {
+            schema_version: 1,
+            updated_at: "2026-01-01T00:00:00Z".to_string(),
+            packs: vec![],
+        })
+        .unwrap();
+
+        let primary_router = Router::new().route(
+            "/owner/repo/raw/branch/main/registry.json",
+            get({
+                let up = primary_up.clone();
+                let body = registry_body.clone();
+                move || {
+                    let up = up.clone();
+                    let body = body.clone();
+                    async move {
+                        if up.load(Ordering::SeqCst) {
+                            (StatusCode::OK, body)
+                        } else {
+                            (StatusCode::INTERNAL_SERVER_ERROR, String::new())
+                        }
+                    }
+                }
+            }),
+        );
+        let fallback_router = Router::new().route(
+            "/owner/repo/raw/branch/main/registry.json",
+            get({
+                let body = registry_body.clone();
+                move || {
+                    let body = body.clone();
+                    async move { (StatusCode::OK, body) }
+                }
+            }),
+        );
+
+        let primary_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let primary_addr = primary_listener.local_addr().unwrap();
+        let primary_handle = tokio::spawn(async move {
+            let _ = axum::serve(primary_listener, primary_router).await;
+        });
+
+        let fallback_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let fallback_addr = fallback_listener.local_addr().unwrap();
+        let fallback_handle = tokio::spawn(async move {
+            let _ = axum::serve(fallback_listener, fallback_router).await;
+        });
+
+        let primary_url = format!("http://{}", primary_addr);
+        let fallback_url = format!("http://{}", fallback_addr);
+
+        let root = create_temp_dir("fetch-fallback-recovery");
+        let replicants = Arc::new(
+            ReplicantStore::new(root.join("replicants"), &BundleConfig::default()).unwrap(),
+        );
+        replicants
+            .set_typed(
+                "packsConfig",
+                &PacksConfig {
+                    base_url: primary_url.clone(),
+                    owner: "owner".to_string(),
+                    repo: "repo".to_string(),
+                    branch: "main".to_string(),
+                },
+            )
+            .unwrap();
+
+        let service = PacksService::new(replicants.clone(), root.join("packs"))
+            .with_retry_delay_ms(0)
+            .with_fallback_base_url(Some(fallback_url.clone()));
+
+        let (_, used_cfg) = service
+            .fetch_repo_json::<crate::packs::PackRegistry>("registry.json", None)
+            .await
+            .unwrap();
+        assert_eq!(used_cfg.base_url, fallback_url);
+        assert_eq!(service.packs_config().base_url, fallback_url);
+
+        primary_up.store(true, Ordering::SeqCst);
+        let (_, recovered_cfg) = service
+            .fetch_repo_json::<crate::packs::PackRegistry>("registry.json", None)
+            .await
+            .unwrap();
+        assert_eq!(recovered_cfg.base_url, primary_url);
+        assert_eq!(service.packs_config().base_url, primary_url);
+
+        let _ = std::fs::remove_dir_all(&root);
+        primary_handle.abort();
+        fallback_handle.abort();
+    }
+
+    #[tokio::test]
+    async fn download_uses_fallback_when_primary_is_down_or_asset_fails() {
+        use axum::{http::StatusCode, routing::get, Router};
+        use tokio::net::TcpListener;
+
+        let ryu_bytes = b"ryu-from-fallback";
+        let manifest = PackManifest {
+            id: "sf6".to_string(),
+            name: "Street Fighter 6".to_string(),
+            game_version: "1.0.0".to_string(),
+            palette: PackPalette {
+                start: "#000".to_string(),
+                end: "#fff".to_string(),
+            },
+            default_pair: None,
+            characters: vec![PackCharacter {
+                name: "Ryu".to_string(),
+                slug: "ryu".to_string(),
+                dlc: Some(false),
+                size_bytes: ryu_bytes.len() as u64,
+                sha256: Some(sha256_hex(ryu_bytes)),
+                thumb_sha256: None,
+            }],
+        };
+        let manifest_json = serde_json::to_string(&manifest).unwrap();
+
+        let primary_router = Router::new()
+            .route(
+                "/owner/repo/raw/branch/main/sf6/manifest.json",
+                get({
+                    let body = manifest_json.clone();
+                    move || {
+                        let body = body.clone();
+                        async move { (StatusCode::OK, body) }
+                    }
+                }),
+            )
+            .route(
+                "/owner/repo/raw/branch/main/sf6/characters/ryu.webp",
+                get(|| async { StatusCode::INTERNAL_SERVER_ERROR }),
+            );
+
+        let fallback_router = Router::new()
+            .route(
+                "/owner/repo/raw/branch/main/sf6/manifest.json",
+                get({
+                    let body = manifest_json.clone();
+                    move || {
+                        let body = body.clone();
+                        async move { (StatusCode::OK, body) }
+                    }
+                }),
+            )
+            .route(
+                "/owner/repo/raw/branch/main/sf6/characters/ryu.webp",
+                get(|| async { (StatusCode::OK, ryu_bytes.as_slice()) }),
+            );
+
+        let primary_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let primary_addr = primary_listener.local_addr().unwrap();
+        let primary_handle = tokio::spawn(async move {
+            let _ = axum::serve(primary_listener, primary_router).await;
+        });
+
+        let fallback_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let fallback_addr = fallback_listener.local_addr().unwrap();
+        let fallback_handle = tokio::spawn(async move {
+            let _ = axum::serve(fallback_listener, fallback_router).await;
+        });
+
+        let root1 = create_temp_dir("download-mid-fallback");
+        let replicants1 = Arc::new(
+            ReplicantStore::new(root1.join("replicants"), &BundleConfig::default()).unwrap(),
+        );
+        replicants1
+            .set_typed(
+                "packsConfig",
+                &PacksConfig {
+                    base_url: format!("http://{}", primary_addr),
+                    owner: "owner".to_string(),
+                    repo: "repo".to_string(),
+                    branch: "main".to_string(),
+                },
+            )
+            .unwrap();
+        let service1 = PacksService::new(replicants1, root1.join("packs"))
+            .with_retry_delay_ms(0)
+            .with_fallback_base_url(Some(format!("http://{}", fallback_addr)));
+        service1.download("sf6", false).await.unwrap();
+        assert_eq!(
+            std::fs::read(root1.join("packs/sf6/characters/ryu.webp")).unwrap(),
+            ryu_bytes
+        );
+
+        let root2 = create_temp_dir("download-full-fallback");
+        let replicants2 = Arc::new(
+            ReplicantStore::new(root2.join("replicants"), &BundleConfig::default()).unwrap(),
+        );
+        replicants2
+            .set_typed(
+                "packsConfig",
+                &PacksConfig {
+                    base_url: "http://127.0.0.1:1".to_string(),
+                    owner: "owner".to_string(),
+                    repo: "repo".to_string(),
+                    branch: "main".to_string(),
+                },
+            )
+            .unwrap();
+        let service2 = PacksService::new(replicants2, root2.join("packs"))
+            .with_retry_delay_ms(0)
+            .with_fallback_base_url(Some(format!("http://{}", fallback_addr)));
+        service2.download("sf6", false).await.unwrap();
+        assert_eq!(
+            std::fs::read(root2.join("packs/sf6/characters/ryu.webp")).unwrap(),
+            ryu_bytes
+        );
+
+        let _ = std::fs::remove_dir_all(&root1);
+        let _ = std::fs::remove_dir_all(&root2);
+        primary_handle.abort();
+        fallback_handle.abort();
+    }
 }
