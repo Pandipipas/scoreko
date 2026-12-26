@@ -1,5 +1,5 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
-import { playersReplicant, scoreboardReplicant } from '@/bridge/replicants';
+import { useReplicant } from '@/bridge/client';
 import { SAMPLE_SCOREBOARD_OVERRIDE } from '@/shared/graphics';
 import type { Schemas } from '@/types';
 import { isSamplePreviewMode } from '../fit-text';
@@ -40,6 +40,8 @@ export function useScoreboardOverlay(options: ScoreboardOverlayOptions = {}) {
   const scoreAnimationMs = options.scoreAnimationMs ?? 420;
 
   const samplePreview = isSamplePreviewMode();
+  const playersReplicant = useReplicant<Schemas.Players>('players', { readOnly: true });
+  const scoreboardReplicant = useReplicant<Schemas.Scoreboard>('scoreboard', { readOnly: true });
 
   const players = computed<Schemas.Players>(() => playersReplicant?.data ?? {});
   const scoreboard = computed<Schemas.Scoreboard>(() => {

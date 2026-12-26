@@ -1,5 +1,5 @@
 import { computed } from 'vue';
-import { commentaryReplicant } from '@/bridge/replicants';
+import { useReplicant } from '@/bridge/client';
 import { SAMPLE_COMMENTARY_DATA } from '@/shared/graphics';
 import type { Schemas } from '@/types';
 import { isSamplePreviewMode } from '../fit-text';
@@ -28,6 +28,7 @@ export function useCommentaryOverlay(options: CommentaryOverlayOptions = {}) {
   const defaultRightName = options.defaultRightName ?? 'COMMENTATOR 2';
 
   const samplePreview = isSamplePreviewMode();
+  const commentaryReplicant = useReplicant<Schemas.Commentary>('commentary', { readOnly: true });
 
   const commentary = computed<Schemas.Commentary>(() =>
     samplePreview ? SAMPLE_COMMENTARY_DATA : (commentaryReplicant?.data ?? DEFAULT_COMMENTARY),
