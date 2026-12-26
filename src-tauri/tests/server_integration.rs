@@ -1602,6 +1602,45 @@ async fn updater_routes_and_lifecycle_work() {
     let state_val: Value = serde_json::from_slice(&body_bytes).unwrap();
     assert_eq!(state_val["state"], "idle");
 
+    state.update_service.set_downloading(42.0, 420, 1000);
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/updater/choice")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({ "choice": "hide" }).to_string()))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    let req = Request::builder()
+        .method("GET")
+        .uri("/api/updater/state")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let body_bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let state_val: Value = serde_json::from_slice(&body_bytes).unwrap();
+    assert_eq!(state_val["state"], "downloading");
+
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/updater/choice")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({ "choice": "later" }).to_string()))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    let req = Request::builder()
+        .method("GET")
+        .uri("/api/updater/state")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let body_bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let state_val: Value = serde_json::from_slice(&body_bytes).unwrap();
+    assert_eq!(state_val["state"], "idle");
+
     state
         .update_service
         .set_changelog(scoreko_lib::updater::PendingChangelog {

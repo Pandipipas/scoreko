@@ -82,7 +82,7 @@
 
   document.getElementById('btn-download').addEventListener('click', () => sendChoice('download'));
   document.getElementById('btn-dismiss').addEventListener('click', () => sendChoice('dismiss'));
-  document.getElementById('btn-minimize-dl').addEventListener('click', () => sendChoice('dismiss'));
+  document.getElementById('btn-minimize-dl').addEventListener('click', () => sendChoice('hide'));
   document.getElementById('btn-install').addEventListener('click', () => sendChoice('install'));
   document.getElementById('btn-later').addEventListener('click', () => sendChoice('later'));
   document

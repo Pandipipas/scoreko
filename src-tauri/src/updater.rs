@@ -448,9 +448,15 @@ pub fn open_changelog_window(app_handle: &tauri::AppHandle, server_port: &str) -
     )
 }
 
-pub fn close_update_window(app_handle: &tauri::AppHandle) {
+pub fn hide_update_window(app_handle: &tauri::AppHandle) {
     if let Some(win) = app_handle.get_webview_window("update") {
         let _ = win.hide();
+    }
+}
+
+pub fn close_update_window(app_handle: &tauri::AppHandle) {
+    if let Some(win) = app_handle.get_webview_window("update") {
+        let _ = win.close();
     }
 }
 
@@ -485,6 +491,7 @@ pub enum UpdateStatus {
 #[serde(rename_all = "kebab-case")]
 pub enum UpdateChoice {
     Download,
+    Hide,
     Dismiss,
     Install,
     Later,
@@ -508,7 +515,7 @@ pub struct UpdateService {
     state: Arc<Mutex<UpdateStateInner>>,
     app_handle: Arc<Mutex<Option<tauri::AppHandle>>>,
     active_update: Arc<tokio::sync::Mutex<Option<tauri_plugin_updater::Update>>>,
-    downloaded_bytes: Arc<tokio::sync::Mutex<Option<Vec<u8>>>>,
+    downloaded_bytes: Arc<Mutex<Option<Vec<u8>>>>,
 }
 
 impl UpdateService {
@@ -531,7 +538,7 @@ impl UpdateService {
             })),
             app_handle: Arc::new(Mutex::new(None)),
             active_update: Arc::new(tokio::sync::Mutex::new(None)),
-            downloaded_bytes: Arc::new(tokio::sync::Mutex::new(None)),
+            downloaded_bytes: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -602,6 +609,11 @@ impl UpdateService {
 
         if let Some(ref handle) = self.get_app_handle() {
             let _ = handle.emit("update-state", self.get_state_payload());
+            if let Some(win) = handle.get_webview_window("update") {
+                let _ = win.unminimize();
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
         }
     }
 
@@ -620,6 +632,7 @@ impl UpdateService {
     pub fn reset_idle(&self) {
         let mut guard = self.state.lock();
         guard.status = UpdateStatus::Idle;
+        guard.update_info = None;
         drop(guard);
 
         if let Some(ref handle) = self.get_app_handle() {
@@ -791,7 +804,7 @@ impl UpdateService {
 
                         match download_res {
                             Ok(bytes) => {
-                                *svc.downloaded_bytes.lock().await = Some(bytes);
+                                *svc.downloaded_bytes.lock() = Some(bytes);
                                 let changelog = PendingChangelog {
                                     version: update.version.clone(),
                                     notes: update.release_notes.clone(),
@@ -874,11 +887,22 @@ impl UpdateService {
                 });
                 Ok(())
             }
+            UpdateChoice::Hide => {
+                info!("Update window hidden while downloading");
+                if let Some(ref handle) = self.get_app_handle() {
+                    hide_update_window(handle);
+                }
+                Ok(())
+            }
             UpdateChoice::Dismiss | UpdateChoice::Later | UpdateChoice::CloseError => {
                 if matches!(choice, UpdateChoice::Dismiss) {
                     info!("Update prompt dismissed");
                 } else if matches!(choice, UpdateChoice::Later) {
                     info!("Update installation postponed");
+                }
+                self.downloaded_bytes.lock().take();
+                if let Ok(mut active) = self.active_update.try_lock() {
+                    *active = None;
                 }
                 self.reset_idle();
                 if let Some(ref handle) = self.get_app_handle() {
@@ -891,7 +915,7 @@ impl UpdateService {
                 let svc = self.clone();
                 tokio::spawn(async move {
                     let active_opt = svc.active_update.lock().await.take();
-                    let bytes_opt = svc.downloaded_bytes.lock().await.take();
+                    let bytes_opt = svc.downloaded_bytes.lock().take();
 
                     if let (Some(active), Some(bytes)) = (active_opt, bytes_opt) {
                         let install_res =
@@ -1283,6 +1307,45 @@ cargo run
         let saved_changelog = read_pending_changelog(&temp_file, "0.7.2").unwrap();
         assert_eq!(saved_changelog.version, "0.7.2");
         assert_eq!(saved_changelog.notes, update_info.release_notes);
+
+        let _ = remove_pending_changelog(&temp_file);
+    }
+
+    #[tokio::test]
+    async fn hide_keeps_download_active_and_later_frees_downloaded_bytes() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let temp_file = std::env::temp_dir().join(format!("scoreko-hide-later-{}.json", nanos));
+
+        let svc = UpdateService::new("0.7.1", "Pandipipas", "scoreko", temp_file.clone());
+        let update_info = UpdateInfo {
+            version: "0.7.2".to_string(),
+            title: "Scoreko 0.7.2".to_string(),
+            release_notes: "## Notes\n- Test".to_string(),
+            asset_name: "Scoreko-setup.exe".to_string(),
+            download_url: "https://example.com/setup.exe".to_string(),
+            asset_size: 4096,
+        };
+
+        svc.set_available(update_info);
+        svc.handle_choice(UpdateChoice::Download).unwrap();
+        svc.handle_choice(UpdateChoice::Hide).unwrap();
+        assert_eq!(svc.get_state_payload()["state"], "downloading");
+
+        for _ in 0..30 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            if svc.get_state_payload()["state"] == "ready" {
+                break;
+            }
+        }
+        assert_eq!(svc.get_state_payload()["state"], "ready");
+
+        *svc.downloaded_bytes.lock() = Some(vec![0u8; 1024]);
+        svc.handle_choice(UpdateChoice::Later).unwrap();
+        assert_eq!(svc.get_state_payload()["state"], "idle");
+        assert!(svc.downloaded_bytes.lock().is_none());
 
         let _ = remove_pending_changelog(&temp_file);
     }
