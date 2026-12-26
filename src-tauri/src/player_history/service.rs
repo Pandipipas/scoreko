@@ -144,9 +144,14 @@ impl PlayerHistoryService {
                 let mut primary_participant: Option<&HistoryParticipant> = None;
 
                 for p in &record.participants {
-                    participant_by_entrant.insert(p.entrant_id.as_str(), p);
+                    let eid = p.entrant_id.trim();
+                    if !eid.is_empty() {
+                        participant_by_entrant.insert(eid, p);
+                    }
                     if norm_query.matches_participant(p, &record.provider) {
-                        matched_entrants.insert(p.entrant_id.clone());
+                        if !eid.is_empty() {
+                            matched_entrants.insert(eid.to_string());
+                        }
                         if primary_participant.is_none()
                             || (primary_participant.and_then(|cur| cur.placement).is_none()
                                 && p.placement.is_some())
@@ -161,13 +166,21 @@ impl PlayerHistoryService {
                 let mut participated_via_sets = false;
 
                 for (set_idx, set) in record.sets.iter().enumerate() {
-                    let matches_p1 = matched_entrants.contains(&set.p1_entrant_id)
-                        || (matched_entrants.is_empty()
-                            && norm_query.matches_gamertag(&set.p1_gamertag));
-                    let matches_p2 = !matches_p1
-                        && (matched_entrants.contains(&set.p2_entrant_id)
-                            || (matched_entrants.is_empty()
-                                && norm_query.matches_gamertag(&set.p2_gamertag)));
+                    let matches_slot = |entrant_id: &str, gamertag: &str| -> bool {
+                        let eid = entrant_id.trim();
+                        if !eid.is_empty() {
+                            if matched_entrants.contains(eid) {
+                                return true;
+                            }
+                            if participant_by_entrant.contains_key(eid) {
+                                return false;
+                            }
+                        }
+                        matched_entrants.is_empty() && norm_query.matches_gamertag(gamertag)
+                    };
+                    let matches_p1 = matches_slot(&set.p1_entrant_id, &set.p1_gamertag);
+                    let matches_p2 =
+                        !matches_p1 && matches_slot(&set.p2_entrant_id, &set.p2_gamertag);
 
                     if !matches_p1 && !matches_p2 {
                         continue;
@@ -212,7 +225,8 @@ impl PlayerHistoryService {
                         }
                     }
 
-                    let opp_participant = participant_by_entrant.get(opp_entrant_id).copied();
+                    let opp_participant =
+                        participant_by_entrant.get(opp_entrant_id.trim()).copied();
                     let opp_display_tag = if !opp_tag.trim().is_empty() {
                         opp_tag.trim().to_string()
                     } else if let Some(op) = opp_participant {
@@ -472,6 +486,7 @@ impl PlayerHistoryService {
                                 "Failed to persist player history after start.gg sync: {}",
                                 err
                             );
+                            return Err(format!("Failed to save player history: {}", err));
                         }
                     }
                     Err(err) => {
@@ -507,6 +522,7 @@ impl PlayerHistoryService {
                                 "Failed to persist player history after Challonge sync: {}",
                                 err
                             );
+                            return Err(format!("Failed to save player history: {}", err));
                         }
                     }
                     Err(err) => {
@@ -800,17 +816,58 @@ impl PlayerHistoryService {
             );
             record.synced_at = now;
 
+            let mut matched_indices: HashSet<usize> = HashSet::new();
             for st in &input.standings {
                 let (tag, team) = split_display_tag(&st.entrant_name);
                 if tag.is_empty() {
                     continue;
                 }
+                let eid = st.entrant_id.trim();
                 let core = core_tag(&tag);
-                if let Some(existing) = record
-                    .participants
-                    .iter_mut()
-                    .find(|p| p.entrant_id == st.entrant_id || core_tag(&p.gamertag) == core)
-                {
+                let team_lower = team.to_ascii_lowercase();
+
+                let existing_idx = if !eid.is_empty() {
+                    record
+                        .participants
+                        .iter()
+                        .position(|p| p.entrant_id.trim() == eid)
+                        .or_else(|| {
+                            record.participants.iter().enumerate().find_map(|(idx, p)| {
+                                if matched_indices.contains(&idx) {
+                                    return None;
+                                }
+                                let has_real_id =
+                                    !p.entrant_id.trim().is_empty() && p.participant_id.is_some();
+                                (!has_real_id && core_tag(&p.gamertag) == core).then_some(idx)
+                            })
+                        })
+                } else {
+                    let find_unmatched = |require_same_team: bool| -> Option<usize> {
+                        record.participants.iter().enumerate().find_map(|(idx, p)| {
+                            if matched_indices.contains(&idx) {
+                                return None;
+                            }
+                            let has_real_id =
+                                !p.entrant_id.trim().is_empty() && p.participant_id.is_some();
+                            if has_real_id || core_tag(&p.gamertag) != core {
+                                return None;
+                            }
+                            if require_same_team && p.team.to_ascii_lowercase() != team_lower {
+                                return None;
+                            }
+                            Some(idx)
+                        })
+                    };
+                    find_unmatched(true).or_else(|| find_unmatched(false))
+                };
+
+                if let Some(idx) = existing_idx {
+                    matched_indices.insert(idx);
+                    let existing = &mut record.participants[idx];
+                    if !eid.is_empty() && existing.participant_id.is_none() {
+                        existing.entrant_id = eid.to_string();
+                        existing.participant_id = Some(eid.to_string());
+                    }
                     if st.placement > 0 {
                         existing.placement = Some(st.placement);
                     }
@@ -818,9 +875,10 @@ impl PlayerHistoryService {
                         existing.seed = st.seed;
                     }
                 } else {
+                    let new_idx = record.participants.len();
                     record.participants.push(HistoryParticipant {
-                        entrant_id: st.entrant_id.clone(),
-                        participant_id: Some(st.entrant_id.clone()),
+                        entrant_id: eid.to_string(),
+                        participant_id: (!eid.is_empty()).then(|| eid.to_string()),
                         startgg_user_slug: None,
                         startgg_player_id: None,
                         challonge_username: None,
@@ -829,6 +887,7 @@ impl PlayerHistoryService {
                         seed: st.seed,
                         placement: (st.placement > 0).then_some(st.placement),
                     });
+                    matched_indices.insert(new_idx);
                 }
             }
         }
@@ -868,7 +927,9 @@ struct H2HAccumulator {
 struct LocalPlayersIndex {
     by_startgg: HashMap<String, String>,
     by_challonge: HashMap<String, String>,
-    by_core_tag: HashMap<String, String>,
+    by_core_tag: HashMap<String, Vec<String>>,
+    has_startgg_id: HashSet<String>,
+    has_challonge_id: HashSet<String>,
 }
 
 impl LocalPlayersIndex {
@@ -878,6 +939,8 @@ impl LocalPlayersIndex {
         gamertag: &str,
         provider: &str,
     ) -> Option<String> {
+        let mut conflict_startgg = false;
+        let mut conflict_challonge = false;
         if let Some(p) = participant {
             if provider == "startgg" {
                 for key in participant_startgg_keys(p) {
@@ -885,18 +948,28 @@ impl LocalPlayersIndex {
                         return Some(id.clone());
                     }
                 }
+                conflict_startgg = has_startgg_account_id(p);
             } else if provider == "challonge" {
                 for key in participant_challonge_keys(p) {
                     if let Some(id) = self.by_challonge.get(&key) {
                         return Some(id.clone());
                     }
                 }
+                conflict_challonge = has_challonge_account_id(p);
             }
         }
         let ct = core_tag(gamertag);
         if !ct.is_empty() {
-            if let Some(id) = self.by_core_tag.get(&ct) {
-                return Some(id.clone());
+            if let Some(ids) = self.by_core_tag.get(&ct) {
+                let mut eligible = ids.iter().filter(|id| {
+                    !(conflict_startgg && self.has_startgg_id.contains(*id))
+                        && !(conflict_challonge && self.has_challonge_id.contains(*id))
+                });
+                if let Some(first) = eligible.next() {
+                    if eligible.next().is_none() {
+                        return Some(first.clone());
+                    }
+                }
             }
         }
         None
@@ -936,12 +1009,18 @@ impl NormalizedPlayerQuery {
                     return true;
                 }
             }
+            if has_startgg_account_id(p) {
+                return false;
+            }
         }
         if provider == "challonge" && !self.challonge_keys.is_empty() {
             for k in participant_challonge_keys(p) {
                 if self.challonge_keys.contains(&k) {
                     return true;
                 }
+            }
+            if has_challonge_account_id(p) {
+                return false;
             }
         }
         self.matches_gamertag(&p.gamertag)
@@ -994,6 +1073,21 @@ fn normalize_challonge_key(raw: &str) -> String {
         .trim_start_matches('@')
         .trim_start_matches('/')
         .to_ascii_lowercase()
+}
+
+fn has_startgg_account_id(p: &HistoryParticipant) -> bool {
+    p.startgg_user_slug
+        .as_deref()
+        .is_some_and(|s| !expand_startgg_key(s).is_empty())
+        || p.startgg_player_id
+            .as_deref()
+            .is_some_and(|s| !expand_startgg_key(s).is_empty())
+}
+
+fn has_challonge_account_id(p: &HistoryParticipant) -> bool {
+    p.challonge_username
+        .as_deref()
+        .is_some_and(|s| !normalize_challonge_key(s).is_empty())
 }
 
 fn participant_startgg_keys(p: &HistoryParticipant) -> Vec<String> {
@@ -1063,6 +1157,8 @@ fn build_local_players_index(replicants: &ReplicantStore) -> LocalPlayersIndex {
         by_startgg: HashMap::new(),
         by_challonge: HashMap::new(),
         by_core_tag: HashMap::new(),
+        has_startgg_id: HashSet::new(),
+        has_challonge_id: HashSet::new(),
     };
 
     let Some(players_obj) = replicants
@@ -1077,20 +1173,25 @@ fn build_local_players_index(replicants: &ReplicantStore) -> LocalPlayersIndex {
             continue;
         };
         if let Some(sgg) = obj.get("startggId").and_then(|v| v.as_str()) {
-            for k in expand_startgg_key(sgg) {
+            let keys = expand_startgg_key(sgg);
+            if !keys.is_empty() {
+                index.has_startgg_id.insert(id.clone());
+            }
+            for k in keys {
                 index.by_startgg.entry(k).or_insert_with(|| id.clone());
             }
         }
         if let Some(ch) = obj.get("challongeId").and_then(|v| v.as_str()) {
             let k = normalize_challonge_key(ch);
             if !k.is_empty() {
+                index.has_challonge_id.insert(id.clone());
                 index.by_challonge.entry(k).or_insert_with(|| id.clone());
             }
         }
         if let Some(gt) = obj.get("gamertag").and_then(|v| v.as_str()) {
             let ct = core_tag(gt);
             if !ct.is_empty() {
-                index.by_core_tag.entry(ct).or_insert_with(|| id.clone());
+                index.by_core_tag.entry(ct).or_default().push(id.clone());
             }
         }
     }
@@ -1126,10 +1227,14 @@ fn ensure_participant(
     if eid.is_empty() && tag.is_empty() {
         return;
     }
-    if participants.iter().any(|p| {
-        (!eid.is_empty() && p.entrant_id == eid)
-            || (!tag.is_empty() && core_tag(&p.gamertag) == core_tag(tag))
-    }) {
+    let already_exists = if !eid.is_empty() {
+        participants.iter().any(|p| p.entrant_id.trim() == eid)
+    } else {
+        participants
+            .iter()
+            .any(|p| !tag.is_empty() && core_tag(&p.gamertag) == core_tag(tag))
+    };
+    if already_exists {
         return;
     }
     participants.push(HistoryParticipant {
@@ -1631,6 +1736,343 @@ mod tests {
         assert!(backup_path.is_file());
         assert_eq!(fs::read_to_string(&backup_path).unwrap(), broken_json);
         assert!(!history_path.exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn does_not_mix_players_with_same_gamertag_and_different_account_ids() {
+        let dir = temp_dir("account_id_isolation");
+        let (svc, replicants, _) = make_service(&dir, None, None);
+
+        replicants
+            .set(
+                "players",
+                json!({
+                    "local-alex-1": {
+                        "gamertag": "Alex",
+                        "name": "",
+                        "country": "US",
+                        "team": "TeamA",
+                        "twitter": "",
+                        "twitch": "",
+                        "avatarUrl": "",
+                        "startggId": "user/alex_one",
+                        "challongeId": "alex_ch_1"
+                    },
+                    "local-daigo": {
+                        "gamertag": "Daigo",
+                        "name": "",
+                        "country": "JP",
+                        "team": "Beast",
+                        "twitter": "",
+                        "twitch": "",
+                        "avatarUrl": "",
+                        "startggId": "user/daigo",
+                        "challongeId": "daigo_ch"
+                    }
+                }),
+            )
+            .unwrap();
+
+        {
+            let mut guard = svc.data.write();
+            guard.tournaments.insert(
+                "startgg:tournament/sgg-1:event:ev1".to_string(),
+                TournamentHistoryRecord {
+                    key: "startgg:tournament/sgg-1:event:ev1".to_string(),
+                    provider: "startgg".to_string(),
+                    tournament_id: Some("1".to_string()),
+                    tournament_slug: "tournament/sgg-1".to_string(),
+                    tournament_name: "SGG Event".to_string(),
+                    tournament_url: None,
+                    event_id: Some("ev1".to_string()),
+                    event_name: Some("SF6".to_string()),
+                    game_name: Some("SF6".to_string()),
+                    start_at: Some(1_700_000_000),
+                    end_at: Some(1_700_003_600),
+                    completed: true,
+                    num_entrants: Some(8),
+                    synced_at: 1_700_003_600,
+                    participants: vec![
+                        HistoryParticipant {
+                            entrant_id: "e-alex-2".to_string(),
+                            participant_id: Some("p-alex-2".to_string()),
+                            startgg_user_slug: Some("user/alex_two".to_string()),
+                            startgg_player_id: Some("2002".to_string()),
+                            challonge_username: None,
+                            gamertag: "Alex".to_string(),
+                            team: "TeamB".to_string(),
+                            seed: Some(2),
+                            placement: Some(1),
+                        },
+                        HistoryParticipant {
+                            entrant_id: "e-daigo".to_string(),
+                            participant_id: Some("p-daigo".to_string()),
+                            startgg_user_slug: Some("user/daigo".to_string()),
+                            startgg_player_id: Some("1001".to_string()),
+                            challonge_username: None,
+                            gamertag: "Daigo".to_string(),
+                            team: "Beast".to_string(),
+                            seed: Some(1),
+                            placement: Some(2),
+                        },
+                    ],
+                    sets: vec![HistorySet {
+                        id: "sgg-set-1".to_string(),
+                        round_text: "Grand Final".to_string(),
+                        round: 5,
+                        p1_entrant_id: "e-alex-2".to_string(),
+                        p1_gamertag: "Alex".to_string(),
+                        p1_team: "TeamB".to_string(),
+                        p1_score: Some(3),
+                        p2_entrant_id: "e-daigo".to_string(),
+                        p2_gamertag: "Daigo".to_string(),
+                        p2_team: "Beast".to_string(),
+                        p2_score: Some(1),
+                        winner_side: 1,
+                        is_dq: false,
+                        completed_at: Some(1_700_003_000),
+                    }],
+                },
+            );
+
+            guard.tournaments.insert(
+                "challonge:ch-weekly".to_string(),
+                TournamentHistoryRecord {
+                    key: "challonge:ch-weekly".to_string(),
+                    provider: "challonge".to_string(),
+                    tournament_id: Some("2".to_string()),
+                    tournament_slug: "ch-weekly".to_string(),
+                    tournament_name: "Challonge Weekly".to_string(),
+                    tournament_url: None,
+                    event_id: None,
+                    event_name: None,
+                    game_name: Some("SF6".to_string()),
+                    start_at: Some(1_700_010_000),
+                    end_at: Some(1_700_013_600),
+                    completed: true,
+                    num_entrants: Some(8),
+                    synced_at: 1_700_013_600,
+                    participants: vec![
+                        HistoryParticipant {
+                            entrant_id: "301".to_string(),
+                            participant_id: Some("301".to_string()),
+                            startgg_user_slug: None,
+                            startgg_player_id: None,
+                            challonge_username: Some("alex_ch_2".to_string()),
+                            gamertag: "Alex".to_string(),
+                            team: String::new(),
+                            seed: Some(1),
+                            placement: Some(1),
+                        },
+                        HistoryParticipant {
+                            entrant_id: "302".to_string(),
+                            participant_id: Some("302".to_string()),
+                            startgg_user_slug: None,
+                            startgg_player_id: None,
+                            challonge_username: Some("daigo_ch".to_string()),
+                            gamertag: "Daigo".to_string(),
+                            team: String::new(),
+                            seed: Some(2),
+                            placement: Some(2),
+                        },
+                    ],
+                    sets: vec![HistorySet {
+                        id: "ch-set-1".to_string(),
+                        round_text: "Final".to_string(),
+                        round: 3,
+                        p1_entrant_id: "301".to_string(),
+                        p1_gamertag: "Alex".to_string(),
+                        p1_team: String::new(),
+                        p1_score: Some(2),
+                        p2_entrant_id: "302".to_string(),
+                        p2_gamertag: "Daigo".to_string(),
+                        p2_team: String::new(),
+                        p2_score: Some(0),
+                        winner_side: 1,
+                        is_dq: false,
+                        completed_at: Some(1_700_013_000),
+                    }],
+                },
+            );
+        }
+
+        let alex1_profile = svc.get_player_profile(&PlayerProfileQuery {
+            player_id: "local-alex-1".to_string(),
+            gamertag: "Alex".to_string(),
+            startgg_id: "user/alex_one".to_string(),
+            challonge_id: "alex_ch_1".to_string(),
+        });
+        assert_eq!(alex1_profile.summary.tournaments_count, 0);
+        assert_eq!(alex1_profile.summary.sets_played, 0);
+        assert!(alex1_profile.recent_sets.is_empty());
+
+        let alex2_profile = svc.get_player_profile(&PlayerProfileQuery {
+            player_id: String::new(),
+            gamertag: "Alex".to_string(),
+            startgg_id: "user/alex_two".to_string(),
+            challonge_id: "alex_ch_2".to_string(),
+        });
+        assert_eq!(alex2_profile.summary.tournaments_count, 2);
+        assert_eq!(alex2_profile.summary.sets_won, 2);
+        assert_eq!(alex2_profile.summary.first_places, 2);
+
+        // Daigo's rival list must not link alex_two or alex_ch_2 to local-alex-1
+        let daigo_profile = svc.get_player_profile(&PlayerProfileQuery {
+            player_id: "local-daigo".to_string(),
+            gamertag: "Daigo".to_string(),
+            startgg_id: "user/daigo".to_string(),
+            challonge_id: "daigo_ch".to_string(),
+        });
+        assert_eq!(daigo_profile.summary.sets_lost, 2);
+        assert!(daigo_profile
+            .rivals
+            .iter()
+            .all(|r| r.opponent_player_id.is_none()));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn standings_snapshot_does_not_collide_on_empty_entrant_ids_or_shared_core_tags() {
+        let dir = temp_dir("standings_collisions");
+        let (svc, _, _) = make_service(&dir, None, None);
+
+        let snapshot = StandingsSnapshotInput {
+            provider: "startgg".to_string(),
+            tournament_slug: "tournament/weekly-standings".to_string(),
+            tournament_name: "Weekly Standings".to_string(),
+            tournament_url: None,
+            event_id: Some("ev1".to_string()),
+            event_name: Some("SF6".to_string()),
+            game_name: Some("SF6".to_string()),
+            standings: vec![
+                crate::player_history::StandingSnapshotEntry {
+                    entrant_id: "101".to_string(),
+                    entrant_name: "TeamA | Alex".to_string(),
+                    placement: 1,
+                    seed: Some(1),
+                },
+                crate::player_history::StandingSnapshotEntry {
+                    entrant_id: "102".to_string(),
+                    entrant_name: "TeamB | Alex".to_string(),
+                    placement: 5,
+                    seed: Some(4),
+                },
+                crate::player_history::StandingSnapshotEntry {
+                    entrant_id: String::new(),
+                    entrant_name: "Alice".to_string(),
+                    placement: 2,
+                    seed: Some(2),
+                },
+                crate::player_history::StandingSnapshotEntry {
+                    entrant_id: String::new(),
+                    entrant_name: "Bob".to_string(),
+                    placement: 3,
+                    seed: Some(3),
+                },
+                crate::player_history::StandingSnapshotEntry {
+                    entrant_id: String::new(),
+                    entrant_name: "TeamC | Alex".to_string(),
+                    placement: 7,
+                    seed: Some(7),
+                },
+                crate::player_history::StandingSnapshotEntry {
+                    entrant_id: String::new(),
+                    entrant_name: "TeamD | Alex".to_string(),
+                    placement: 9,
+                    seed: Some(9),
+                },
+            ],
+        };
+
+        svc.record_standings_snapshot(snapshot.clone())
+            .await
+            .unwrap();
+        // Refreshing the same snapshot must update in place without duplicating or dropping anyone
+        svc.record_standings_snapshot(snapshot).await.unwrap();
+
+        let guard = svc.data.read();
+        let rec = guard
+            .tournaments
+            .get("startgg:tournament/weekly-standings:event:ev1")
+            .unwrap();
+        assert_eq!(rec.participants.len(), 6);
+
+        let p101 = rec
+            .participants
+            .iter()
+            .find(|p| p.entrant_id == "101")
+            .unwrap();
+        assert_eq!(p101.placement, Some(1));
+        assert_eq!(p101.team, "TeamA");
+
+        let p102 = rec
+            .participants
+            .iter()
+            .find(|p| p.entrant_id == "102")
+            .unwrap();
+        assert_eq!(p102.placement, Some(5));
+        assert_eq!(p102.team, "TeamB");
+
+        let alice = rec
+            .participants
+            .iter()
+            .find(|p| p.gamertag == "Alice")
+            .unwrap();
+        assert_eq!(alice.placement, Some(2));
+        assert_eq!(alice.participant_id, None);
+
+        let bob = rec
+            .participants
+            .iter()
+            .find(|p| p.gamertag == "Bob")
+            .unwrap();
+        assert_eq!(bob.placement, Some(3));
+        assert_eq!(bob.participant_id, None);
+
+        let team_c = rec.participants.iter().find(|p| p.team == "TeamC").unwrap();
+        assert_eq!(team_c.placement, Some(7));
+
+        let team_d = rec.participants.iter().find(|p| p.team == "TeamD").unwrap();
+        assert_eq!(team_d.placement, Some(9));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn sync_tournaments_surfaces_disk_save_errors() {
+        let dir = temp_dir("sync_save_err");
+        // Make player-history.json a directory so atomic file replacement fails
+        let history_path = dir.join("player-history.json");
+        fs::create_dir_all(&history_path).unwrap();
+
+        let mock_app =
+            Router::new().route("/v1/tournaments.json", get(|| async { Json(json!([])) }));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, mock_app).await;
+        });
+
+        let ch_client = ChallongeApiClient::new().with_endpoints(
+            format!("http://{}/v2.1", addr),
+            format!("http://{}/v1", addr),
+        );
+        let (svc, _, token_store) = make_service(&dir, None, Some(ch_client));
+        token_store.set_token("challonge", "ch_api_key").unwrap();
+
+        let err = svc
+            .sync_tournaments("challonge", true, Some(5))
+            .await
+            .unwrap_err();
+        assert!(
+            err.contains("Failed to save player history"),
+            "unexpected error: {}",
+            err
+        );
+        assert!(!svc.get_summary().is_syncing);
 
         let _ = fs::remove_dir_all(&dir);
     }
