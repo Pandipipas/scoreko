@@ -28,6 +28,7 @@
       },
       {
         "label": "update",
+        "create": false,
         "title": "Scoreko - Update",
         "width": 460,
         "height": 340,
@@ -39,6 +40,7 @@
       },
       {
         "label": "changelog",
+        "create": false,
         "title": "Scoreko - What's New",
         "width": 600,
         "height": 700,

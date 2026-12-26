@@ -106,16 +106,13 @@ fn run_app() -> Result<()> {
 
     builder
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            if let tauri::WindowEvent::CloseRequested { .. } = event {
                 if window.label() == "main" {
                     if let Some(replicants) = window.app_handle().try_state::<Arc<ReplicantStore>>()
                     {
                         replicants.flush_all_sync();
                     }
                     window.app_handle().exit(0);
-                } else if window.label() == "update" || window.label() == "changelog" {
-                    api.prevent_close();
-                    let _ = window.hide();
                 }
             }
         })
