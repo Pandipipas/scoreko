@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { useHead } from '@unhead/vue';
 import { onErrorCaptured, ref, shallowRef, watch, type Component } from 'vue';
-import { graphicsSettingsReplicant } from '@/bridge/replicants';
+import { useReplicant } from '@/bridge/client';
 import { APP_BRAND } from '@/shared/brand';
+import type { Schemas } from '@/types';
 
 defineOptions({ name: 'OverlayHost' });
 
@@ -15,6 +16,9 @@ interface Props {
 }
 
 const props = defineProps<Props>();
+const graphicsSettingsReplicant = useReplicant<Schemas.GraphicsSettings>('graphicsSettings', {
+  readOnly: true,
+});
 
 useHead({ title: `${props.title} | ${APP_BRAND.name}` });
 

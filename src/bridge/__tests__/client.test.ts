@@ -206,5 +206,33 @@ describe('bridge client', () => {
       const [, init] = vi.mocked(fetch).mock.calls[0]!;
       expect((init as RequestInit).keepalive).toBeUndefined();
     });
+
+    it('updates readOnly replicants from remote messages without scheduling local saves', async () => {
+      vi.useFakeTimers();
+      try {
+        const rep = useReplicant<{ score: number }>('readOnlyRep', {
+          defaultValue: { score: 0 },
+          debounceMs: 50,
+          readOnly: true,
+        });
+
+        handleWsMessage({
+          type: 'replicant:update',
+          name: 'readOnlyRep',
+          value: { score: 3 },
+        });
+
+        expect(rep.data).toEqual({ score: 3 });
+
+        rep.data!.score = 4;
+        await Promise.resolve();
+        vi.advanceTimersByTime(100);
+
+        expect(rep.changed).toBe(false);
+        expect(fetch).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });

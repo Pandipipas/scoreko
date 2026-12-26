@@ -3,6 +3,7 @@ import { reactive, ref, toRaw, watch } from 'vue';
 export interface UseReplicantOptions<T> {
   defaultValue?: T;
   debounceMs?: number;
+  readOnly?: boolean;
 }
 
 export interface Replicant<T> {
@@ -188,13 +189,14 @@ export function isEqual(a: unknown, b: unknown): boolean {
 }
 
 function applyRemoteReplicantValue(name: string, value: unknown): void {
-  const incomingJson = JSON.stringify(value);
-  serverSnapshot.set(name, cloneFromJson(value, incomingJson));
-
   const entry = replicantEntries.get(name);
   if (!entry) {
+    serverSnapshot.set(name, value);
     return;
   }
+
+  const incomingJson = JSON.stringify(value);
+  serverSnapshot.set(name, cloneFromJson(value, incomingJson));
 
   if (entry.initialized && isEqual(value, entry.replicant.data)) {
     if (entry.debounceTimer) {
@@ -449,26 +451,28 @@ export function useReplicant<T>(name: string, options?: UseReplicantOptions<T>):
   entry.replicant = replicant as Replicant<unknown>;
   replicantEntries.set(name, entry);
 
-  watch(
-    () => replicant.data,
-    (newVal) => {
-      if (entry.applyingRemote || newVal === undefined) {
-        return;
-      }
-      if (debounceMs > 0) {
-        replicant.changed = true;
-        save(false);
-        return;
-      }
-      const rawData = toRaw(newVal);
-      const serialized = JSON.stringify(rawData);
-      if (serialized !== entry.lastSyncedJson) {
-        replicant.changed = true;
-        save(false);
-      }
-    },
-    { deep: true, flush: 'sync' },
-  );
+  if (!options?.readOnly) {
+    watch(
+      () => replicant.data,
+      (newVal) => {
+        if (entry.applyingRemote || newVal === undefined) {
+          return;
+        }
+        if (debounceMs > 0) {
+          replicant.changed = true;
+          save(false);
+          return;
+        }
+        const rawData = toRaw(newVal);
+        const serialized = JSON.stringify(rawData);
+        if (serialized !== entry.lastSyncedJson) {
+          replicant.changed = true;
+          save(false);
+        }
+      },
+      { deep: true, flush: 'sync' },
+    );
+  }
 
   if (!hasSnapshot && ws && ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify({ type: 'replicant:get', name }));
