@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import commentaryEntrySource from '../../graphics/commentary/main.vue?raw';
 import scoreboardEntrySource from '../../graphics/scoreboard/main.vue?raw';
+import { fitText } from '../../graphics/shared/fit-text';
 import { commentarySkins } from '../commentary-skins';
 import { GRAPHICS, buildGraphicUrl, calculatePreviewLayout, type GraphicConfig } from '../graphics';
 import {
@@ -175,5 +176,26 @@ describe('graphics utilities', () => {
     });
 
     expect(resolveOverlaySkin(sampleSkins, 'missing')).toBeNull();
+  });
+
+  it('fitText skips hidden 0x0 containers and picks the largest fitting size when visible', () => {
+    const style = { fontSize: '32px' };
+    const textEl = {
+      style,
+      get scrollWidth() {
+        return Number.parseInt(style.fontSize, 10) * 10;
+      },
+      get scrollHeight() {
+        return Number.parseInt(style.fontSize, 10);
+      },
+    } as unknown as HTMLElement;
+
+    const hiddenContainer = { clientWidth: 0, clientHeight: 40 } as HTMLElement;
+    fitText(hiddenContainer, textEl, 45, 1);
+    expect(style.fontSize).toBe('32px');
+
+    const visibleContainer = { clientWidth: 250, clientHeight: 40 } as HTMLElement;
+    fitText(visibleContainer, textEl, 45, 1);
+    expect(style.fontSize).toBe('25px');
   });
 });
