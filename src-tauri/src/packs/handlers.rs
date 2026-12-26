@@ -1,10 +1,11 @@
 use serde_json::{json, Value};
 use tracing::error;
 
+use crate::packs::downloader::DownloadError;
 use crate::packs::registry::check_for_updates;
 use crate::packs::service::{PackDownloadMode, PacksService};
 use crate::packs::validation::validate_pack_id_in_dir;
-use crate::packs::{get_manifest_url, get_registry_url, PackManifest, PackRegistry};
+use crate::packs::{PackManifest, PackRegistry};
 use crate::RpcResponse;
 
 fn extract_pack_id(params: &Value) -> Option<&str> {
@@ -62,32 +63,23 @@ pub async fn handle_pack_rpc(
 }
 
 pub async fn handle_fetch_pack_registry(service: &PacksService) -> Result<Value, String> {
-    let config = service.packs_config();
-    let registry_url = get_registry_url(&config);
-
-    let res: Result<PackRegistry, String> = async {
-        let (status, bytes) = service
-            .http_client
-            .get_raw(&registry_url, None)
-            .await
-            .map_err(|e| {
-                error!("HTTP error fetching registry: {}", e);
+    let res = service
+        .fetch_repo_json::<PackRegistry>("registry.json", None)
+        .await
+        .map_err(|err| match err {
+            DownloadError::Http { status, .. } => format!("HTTP {}", status),
+            DownloadError::Validation(msg) => {
+                error!("Invalid registry JSON payload: {}", msg);
+                "Invalid pack registry format".to_string()
+            }
+            other => {
+                error!("HTTP error fetching registry: {}", other);
                 "Failed to fetch pack registry".to_string()
-            })?;
-
-        if !status.is_success() {
-            return Err(format!("HTTP {}", status.as_u16()));
-        }
-
-        serde_json::from_slice::<PackRegistry>(&bytes).map_err(|e| {
-            error!("Invalid registry JSON payload: {}", e);
-            "Invalid pack registry format".to_string()
-        })
-    }
-    .await;
+            }
+        });
 
     match res {
-        Ok(registry) => {
+        Ok((registry, _)) => {
             let val = serde_json::to_value(&registry).map_err(|e| {
                 error!("Failed to serialize registry: {}", e);
                 "Failed to process pack registry".to_string()
@@ -232,23 +224,20 @@ async fn fetch_remote_manifest_json(
     service: &PacksService,
     pack_id: &str,
 ) -> Result<Value, String> {
-    let config = service.packs_config();
-    let manifest_url = get_manifest_url(&config, pack_id);
-    let (status, bytes) = service
-        .http_client
-        .get_raw(&manifest_url, None)
+    let (manifest, _) = service
+        .fetch_repo_json::<PackManifest>(&format!("{}/manifest.json", pack_id), None)
         .await
-        .map_err(|e| {
-            error!("HTTP error fetching manifest for '{}': {}", pack_id, e);
-            "Failed to fetch pack manifest".to_string()
+        .map_err(|err| match err {
+            DownloadError::Http { status, .. } => format!("HTTP {}", status),
+            DownloadError::Validation(msg) => {
+                error!("Invalid remote manifest JSON for '{}': {}", pack_id, msg);
+                "Invalid pack manifest format".to_string()
+            }
+            other => {
+                error!("HTTP error fetching manifest for '{}': {}", pack_id, other);
+                "Failed to fetch pack manifest".to_string()
+            }
         })?;
-    if !status.is_success() {
-        return Err(format!("HTTP {}", status.as_u16()));
-    }
-    let manifest: PackManifest = serde_json::from_slice(&bytes).map_err(|e| {
-        error!("Invalid remote manifest JSON for '{}': {}", pack_id, e);
-        "Invalid pack manifest format".to_string()
-    })?;
     serde_json::to_value(manifest).map_err(|e| {
         error!("Cannot serialize remote manifest for '{}': {}", pack_id, e);
         "Failed to process pack manifest".to_string()

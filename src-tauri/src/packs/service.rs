@@ -4,8 +4,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use futures_util::{stream, StreamExt, TryStreamExt};
+use parking_lot::Mutex;
+use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use tracing::{error, info, warn};
+
+use crate::brand::{DEFAULT_PACKS_REPO_BASE_URL, FALLBACK_PACKS_REPO_BASE_URL};
 
 use crate::packs::downloader::{
     fetch_buffer, set_download_state, try_save_image, ActiveDownloads, DownloadAbortSignal,
@@ -17,10 +21,9 @@ use crate::packs::validation::{
     validate_character_slug, validate_manifest_characters, validate_pack_id_in_dir,
 };
 use crate::packs::{
-    get_character_image_repo_url, get_manifest_url, get_pack_header_url, get_pack_hero_url,
-    get_pack_ingame_url, get_pack_logo_url, get_registry_url, sha256_hex, AvailableUpdateInfo,
-    PackCharacter, PackDownloadState, PackIntegrityReport, PackManifest, PacksConfig,
-    PacksStorageInfo,
+    get_character_image_repo_url, get_pack_header_url, get_pack_hero_url, get_pack_ingame_url,
+    get_pack_logo_url, get_registry_url, raw_url, sha256_hex, AvailableUpdateInfo, PackCharacter,
+    PackDownloadState, PackIntegrityReport, PackManifest, PacksConfig, PacksStorageInfo,
 };
 use crate::replicants::ReplicantStore;
 
@@ -58,6 +61,9 @@ pub struct PacksService {
     pub http_client: PackHttpClient,
     pub active_downloads: Arc<ActiveDownloads>,
     pub retry_delay_ms: u64,
+    // Tracks (original_primary, active_fallback) only while this service has switched packsConfig to fallback.
+    fallback_override: Arc<Mutex<Option<(PacksConfig, PacksConfig)>>>,
+    fallback_base_url: Option<String>,
 }
 
 impl PacksService {
@@ -68,6 +74,8 @@ impl PacksService {
             http_client: PackHttpClient::new(),
             active_downloads: Arc::new(ActiveDownloads::new()),
             retry_delay_ms: 1000,
+            fallback_override: Arc::new(Mutex::new(None)),
+            fallback_base_url: None,
         }
     }
 
@@ -76,10 +84,130 @@ impl PacksService {
         self
     }
 
+    #[cfg(test)]
+    pub fn with_fallback_base_url(mut self, fallback_base_url: Option<String>) -> Self {
+        self.fallback_base_url = fallback_base_url;
+        self
+    }
+
     pub fn packs_config(&self) -> PacksConfig {
         self.replicants
             .get_typed::<PacksConfig>("packsConfig")
             .unwrap_or_default()
+    }
+
+    fn primary_packs_config(&self) -> PacksConfig {
+        let current = self.packs_config();
+        let mut guard = self.fallback_override.lock();
+        if let Some((ref original_primary, ref active_fallback)) = *guard {
+            if current == *active_fallback {
+                return original_primary.clone();
+            }
+            // External update to packsConfig supersedes any previous fallback switch.
+            *guard = None;
+        }
+        current
+    }
+
+    pub fn fallback_config(&self, primary: &PacksConfig) -> Option<PacksConfig> {
+        let fallback_base = match &self.fallback_base_url {
+            Some(custom) => custom.as_str(),
+            None => {
+                let primary_norm = primary.base_url.trim_end_matches('/');
+                let default_norm = DEFAULT_PACKS_REPO_BASE_URL.trim_end_matches('/');
+                if primary_norm.eq_ignore_ascii_case(default_norm) {
+                    FALLBACK_PACKS_REPO_BASE_URL
+                } else {
+                    return None;
+                }
+            }
+        };
+
+        if primary
+            .base_url
+            .trim_end_matches('/')
+            .eq_ignore_ascii_case(fallback_base.trim_end_matches('/'))
+        {
+            return None;
+        }
+
+        Some(PacksConfig {
+            base_url: fallback_base.to_string(),
+            owner: primary.owner.clone(),
+            repo: primary.repo.clone(),
+            branch: primary.branch.clone(),
+        })
+    }
+
+    // Keep the transient replicant synced with the active source so frontend preview URLs follow fallback.
+    fn sync_active_packs_config(&self, primary: &PacksConfig, active: &PacksConfig) {
+        {
+            let mut guard = self.fallback_override.lock();
+            if active != primary {
+                *guard = Some((primary.clone(), active.clone()));
+            } else {
+                *guard = None;
+            }
+        }
+        if self.packs_config() != *active {
+            let _ = self.replicants.set_typed("packsConfig", active);
+        }
+    }
+
+    async fn fetch_json_from<T: DeserializeOwned>(
+        &self,
+        config: &PacksConfig,
+        repo_path: &str,
+        signal: Option<&DownloadAbortSignal>,
+    ) -> Result<T, DownloadError> {
+        let url = raw_url(config, repo_path);
+        let (status, bytes) = self.http_client.get_raw(&url, signal).await?;
+        if !status.is_success() {
+            return Err(DownloadError::Http {
+                status: status.as_u16(),
+                message: format!("HTTP {} for {}", status.as_u16(), url),
+            });
+        }
+        serde_json::from_slice(&bytes)
+            .map_err(|e| DownloadError::Validation(format!("Invalid JSON from '{}': {}", url, e)))
+    }
+
+    pub async fn fetch_repo_json<T: DeserializeOwned>(
+        &self,
+        repo_path: &str,
+        signal: Option<&DownloadAbortSignal>,
+    ) -> Result<(T, PacksConfig), DownloadError> {
+        let primary = self.primary_packs_config();
+        match self.fetch_json_from(&primary, repo_path, signal).await {
+            Ok(parsed) => {
+                self.sync_active_packs_config(&primary, &primary);
+                Ok((parsed, primary))
+            }
+            Err(DownloadError::Aborted) => Err(DownloadError::Aborted),
+            Err(primary_err) => {
+                let Some(fallback) = self.fallback_config(&primary) else {
+                    return Err(primary_err);
+                };
+                warn!(
+                    "Primary packs repo failed for '{}' ({}); falling back to {}",
+                    repo_path, primary_err, fallback.base_url
+                );
+                match self.fetch_json_from(&fallback, repo_path, signal).await {
+                    Ok(parsed) => {
+                        self.sync_active_packs_config(&primary, &fallback);
+                        Ok((parsed, fallback))
+                    }
+                    Err(DownloadError::Aborted) => Err(DownloadError::Aborted),
+                    Err(fallback_err) => {
+                        warn!(
+                            "Fallback packs repo also failed for '{}': {}",
+                            repo_path, fallback_err
+                        );
+                        Err(primary_err)
+                    }
+                }
+            }
+        }
     }
 
     pub async fn verify_and_check_updates(&self) {
@@ -108,18 +236,40 @@ impl PacksService {
     pub async fn initialize(&self) {
         let _ = tokio::fs::create_dir_all(&self.packs_dir).await;
 
-        let registry_url = get_registry_url(&self.packs_config());
+        let primary = self.primary_packs_config();
+        let fallback = self.fallback_config(&primary);
         let client = self.http_client.clone();
+        let replicants = self.replicants.clone();
+        let fallback_override = self.fallback_override.clone();
         tokio::spawn(async move {
-            match client.get_raw(&registry_url, None).await {
+            let primary_url = get_registry_url(&primary);
+            match client.get_raw(&primary_url, None).await {
                 Ok((status, _)) if status.is_success() => {
                     info!("Pack registry reachable");
+                    return;
                 }
                 Ok((status, _)) => {
-                    warn!("Pack registry returned HTTP {}", status.as_u16());
+                    warn!("Primary pack registry returned HTTP {}", status.as_u16());
                 }
                 Err(err) => {
-                    warn!("Pack registry unreachable: {}", err);
+                    warn!("Primary pack registry unreachable: {}", err);
+                }
+            }
+
+            if let Some(fb) = fallback {
+                let fallback_url = get_registry_url(&fb);
+                match client.get_raw(&fallback_url, None).await {
+                    Ok((status, _)) if status.is_success() => {
+                        info!("Fallback pack registry reachable ({})", fb.base_url);
+                        *fallback_override.lock() = Some((primary, fb.clone()));
+                        let _ = replicants.set_typed("packsConfig", &fb);
+                    }
+                    Ok((status, _)) => {
+                        warn!("Fallback pack registry returned HTTP {}", status.as_u16());
+                    }
+                    Err(err) => {
+                        warn!("Fallback pack registry unreachable: {}", err);
+                    }
                 }
             }
         });
@@ -255,22 +405,13 @@ impl PacksService {
         backup_dir: &Path,
         signal: &DownloadAbortSignal,
     ) -> Result<Value, DownloadError> {
-        let config = self.packs_config();
-        let manifest_url = get_manifest_url(&config, pack_id);
-
-        let (status, manifest_bytes) = self
-            .http_client
-            .get_raw(&manifest_url, Some(signal))
+        let primary_config = self.primary_packs_config();
+        let (manifest, config) = self
+            .fetch_repo_json::<PackManifest>(&format!("{}/manifest.json", pack_id), Some(signal))
             .await?;
-        if !status.is_success() {
-            return Err(DownloadError::Http {
-                status: status.as_u16(),
-                message: format!("Cannot fetch manifest: HTTP {}", status.as_u16()),
-            });
-        }
-
-        let manifest: PackManifest = serde_json::from_slice(&manifest_bytes)
-            .map_err(|e| DownloadError::Validation(format!("Invalid manifest JSON: {}", e)))?;
+        let fallback_config = (config == primary_config)
+            .then(|| self.fallback_config(&config))
+            .flatten();
         validate_manifest_characters(&manifest).map_err(DownloadError::Validation)?;
 
         if signal.is_aborted() {
@@ -312,6 +453,18 @@ impl PacksService {
         let hero_url = get_pack_hero_url(&config, pack_id);
         let header_url = get_pack_header_url(&config, pack_id);
         let ingame_url = get_pack_ingame_url(&config, pack_id);
+        let fb_logo_url = fallback_config
+            .as_ref()
+            .map(|fb| get_pack_logo_url(fb, pack_id));
+        let fb_hero_url = fallback_config
+            .as_ref()
+            .map(|fb| get_pack_hero_url(fb, pack_id));
+        let fb_header_url = fallback_config
+            .as_ref()
+            .map(|fb| get_pack_header_url(fb, pack_id));
+        let fb_ingame_url = fallback_config
+            .as_ref()
+            .map(|fb| get_pack_ingame_url(fb, pack_id));
         let logo_path = staging_dir.join("logo.webp");
         let hero_path = staging_dir.join("hero.webp");
         let header_path = staging_dir.join("header.webp");
@@ -322,10 +475,34 @@ impl PacksService {
         let ingame_msg = format!("In-game preview image missing for '{}'; skipping", pack_id);
 
         tokio::try_join!(
-            self.download_optional_pack_asset(&logo_url, &logo_path, signal, &logo_msg),
-            self.download_optional_pack_asset(&hero_url, &hero_path, signal, &hero_msg),
-            self.download_optional_pack_asset(&header_url, &header_path, signal, &header_msg),
-            self.download_optional_pack_asset(&ingame_url, &ingame_path, signal, &ingame_msg),
+            self.download_optional_pack_asset(
+                &logo_url,
+                fb_logo_url.as_deref(),
+                &logo_path,
+                signal,
+                &logo_msg,
+            ),
+            self.download_optional_pack_asset(
+                &hero_url,
+                fb_hero_url.as_deref(),
+                &hero_path,
+                signal,
+                &hero_msg,
+            ),
+            self.download_optional_pack_asset(
+                &header_url,
+                fb_header_url.as_deref(),
+                &header_path,
+                signal,
+                &header_msg,
+            ),
+            self.download_optional_pack_asset(
+                &ingame_url,
+                fb_ingame_url.as_deref(),
+                &ingame_path,
+                signal,
+                &ingame_msg,
+            ),
         )?;
 
         let can_reuse_existing = mode != PackDownloadMode::Install
@@ -335,6 +512,7 @@ impl PacksService {
         let total = manifest.characters.len();
         let completed = AtomicUsize::new(0);
         let config_ref = &config;
+        let fallback_ref = fallback_config.as_ref();
         let existing_chars_ref = &existing_chars_dir;
         let staging_chars_ref = &staging_chars_dir;
         let completed_ref = &completed;
@@ -355,7 +533,7 @@ impl PacksService {
                 };
 
                 if !reused {
-                    let saved = try_save_image(
+                    let primary_res = try_save_image(
                         &self.http_client,
                         staging_chars_ref,
                         &character.slug,
@@ -375,7 +553,50 @@ impl PacksService {
                         character.thumb_sha256.as_deref(),
                         self.retry_delay_ms,
                     )
-                    .await?;
+                    .await;
+
+                    let saved = match primary_res {
+                        Ok(true) => true,
+                        Err(DownloadError::Aborted) => return Err(DownloadError::Aborted),
+                        primary_outcome => {
+                            if let Some(fb) = fallback_ref {
+                                warn!(
+                                    "Primary repo failed for '{}/{}'; retrying via fallback {}",
+                                    pack_id, character.slug, fb.base_url
+                                );
+                                match try_save_image(
+                                    &self.http_client,
+                                    staging_chars_ref,
+                                    &character.slug,
+                                    IMAGE_EXTENSIONS,
+                                    |ext, suffix| {
+                                        get_character_image_repo_url(
+                                            fb,
+                                            pack_id,
+                                            &character.slug,
+                                            ext,
+                                            suffix,
+                                        )
+                                    },
+                                    Some(signal),
+                                    (character.size_bytes > 0).then_some(character.size_bytes),
+                                    character.sha256.as_deref(),
+                                    character.thumb_sha256.as_deref(),
+                                    self.retry_delay_ms,
+                                )
+                                .await
+                                {
+                                    Ok(true) => true,
+                                    Err(DownloadError::Aborted) => {
+                                        return Err(DownloadError::Aborted);
+                                    }
+                                    _ => primary_outcome?,
+                                }
+                            } else {
+                                primary_outcome?
+                            }
+                        }
+                    };
 
                     if !saved {
                         return Err(DownloadError::Validation(format!(
@@ -516,29 +737,55 @@ impl PacksService {
     async fn download_optional_pack_asset(
         &self,
         url: &str,
+        fallback_url: Option<&str>,
         dest_path: &Path,
         signal: &DownloadAbortSignal,
         missing_warn: &str,
     ) -> Result<(), DownloadError> {
-        match fetch_buffer(&self.http_client, url, Some(signal), 3, self.retry_delay_ms).await {
-            Ok(bytes) => {
-                if signal.is_aborted() {
-                    return Err(DownloadError::Aborted);
-                }
-                tokio::fs::write(dest_path, bytes)
-                    .await
-                    .map_err(|e| DownloadError::Io(e.to_string()))?;
-                Ok(())
-            }
-            Err(DownloadError::Aborted) => Err(DownloadError::Aborted),
+        let bytes = match fetch_buffer(&self.http_client, url, Some(signal), 3, self.retry_delay_ms)
+            .await
+        {
+            Ok(bytes) => Some(bytes),
+            Err(DownloadError::Aborted) => return Err(DownloadError::Aborted),
             Err(_) => {
                 if signal.is_aborted() {
                     return Err(DownloadError::Aborted);
                 }
-                warn!("{}", missing_warn);
-                Ok(())
+                if let Some(fb_url) = fallback_url {
+                    match fetch_buffer(
+                        &self.http_client,
+                        fb_url,
+                        Some(signal),
+                        2,
+                        self.retry_delay_ms,
+                    )
+                    .await
+                    {
+                        Ok(bytes) => Some(bytes),
+                        Err(DownloadError::Aborted) => return Err(DownloadError::Aborted),
+                        Err(_) => None,
+                    }
+                } else {
+                    None
+                }
             }
+        };
+
+        if let Some(bytes) = bytes {
+            if signal.is_aborted() {
+                return Err(DownloadError::Aborted);
+            }
+            tokio::fs::write(dest_path, bytes)
+                .await
+                .map_err(|e| DownloadError::Io(e.to_string()))?;
+        } else {
+            if signal.is_aborted() {
+                return Err(DownloadError::Aborted);
+            }
+            warn!("{}", missing_warn);
         }
+
+        Ok(())
     }
 
     pub async fn uninstall(&self, pack_id: &str) -> Result<(), String> {
@@ -1062,5 +1309,252 @@ mod tests {
         assert_eq!(storage.packs.get("sf6"), Some(&expected_size));
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn fallback_config_only_activates_for_default_primary() {
+        let root = create_temp_dir("fallback-policy");
+        let replicants = Arc::new(
+            ReplicantStore::new(root.join("replicants"), &BundleConfig::default()).unwrap(),
+        );
+        let service = PacksService::new(replicants, root.join("packs"));
+
+        let default_primary = PacksConfig::default();
+        assert_eq!(default_primary.base_url, DEFAULT_PACKS_REPO_BASE_URL);
+        let fallback = service.fallback_config(&default_primary).unwrap();
+        assert_eq!(fallback.base_url, FALLBACK_PACKS_REPO_BASE_URL);
+        assert_eq!(fallback.owner, default_primary.owner);
+        assert_eq!(fallback.repo, default_primary.repo);
+        assert_eq!(fallback.branch, default_primary.branch);
+
+        let custom_override = PacksConfig {
+            base_url: "https://mirror.example.com/".to_string(),
+            ..default_primary
+        };
+        assert!(service.fallback_config(&custom_override).is_none());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn fetch_repo_json_falls_back_and_recovers_packs_config_replicant() {
+        use axum::{http::StatusCode, routing::get, Router};
+        use std::sync::atomic::AtomicBool;
+        use tokio::net::TcpListener;
+
+        let primary_up = Arc::new(AtomicBool::new(false));
+        let registry_body = serde_json::to_string(&crate::packs::PackRegistry {
+            schema_version: 1,
+            updated_at: "2026-01-01T00:00:00Z".to_string(),
+            packs: vec![],
+        })
+        .unwrap();
+
+        let primary_router = Router::new().route(
+            "/owner/repo/raw/branch/main/registry.json",
+            get({
+                let up = primary_up.clone();
+                let body = registry_body.clone();
+                move || {
+                    let up = up.clone();
+                    let body = body.clone();
+                    async move {
+                        if up.load(Ordering::SeqCst) {
+                            (StatusCode::OK, body)
+                        } else {
+                            (StatusCode::INTERNAL_SERVER_ERROR, String::new())
+                        }
+                    }
+                }
+            }),
+        );
+        let fallback_router = Router::new().route(
+            "/owner/repo/raw/branch/main/registry.json",
+            get({
+                let body = registry_body.clone();
+                move || {
+                    let body = body.clone();
+                    async move { (StatusCode::OK, body) }
+                }
+            }),
+        );
+
+        let primary_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let primary_addr = primary_listener.local_addr().unwrap();
+        let primary_handle = tokio::spawn(async move {
+            let _ = axum::serve(primary_listener, primary_router).await;
+        });
+
+        let fallback_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let fallback_addr = fallback_listener.local_addr().unwrap();
+        let fallback_handle = tokio::spawn(async move {
+            let _ = axum::serve(fallback_listener, fallback_router).await;
+        });
+
+        let primary_url = format!("http://{}", primary_addr);
+        let fallback_url = format!("http://{}", fallback_addr);
+
+        let root = create_temp_dir("fetch-fallback-recovery");
+        let replicants = Arc::new(
+            ReplicantStore::new(root.join("replicants"), &BundleConfig::default()).unwrap(),
+        );
+        replicants
+            .set_typed(
+                "packsConfig",
+                &PacksConfig {
+                    base_url: primary_url.clone(),
+                    owner: "owner".to_string(),
+                    repo: "repo".to_string(),
+                    branch: "main".to_string(),
+                },
+            )
+            .unwrap();
+
+        let service = PacksService::new(replicants.clone(), root.join("packs"))
+            .with_retry_delay_ms(0)
+            .with_fallback_base_url(Some(fallback_url.clone()));
+
+        let (_, used_cfg) = service
+            .fetch_repo_json::<crate::packs::PackRegistry>("registry.json", None)
+            .await
+            .unwrap();
+        assert_eq!(used_cfg.base_url, fallback_url);
+        assert_eq!(service.packs_config().base_url, fallback_url);
+
+        primary_up.store(true, Ordering::SeqCst);
+        let (_, recovered_cfg) = service
+            .fetch_repo_json::<crate::packs::PackRegistry>("registry.json", None)
+            .await
+            .unwrap();
+        assert_eq!(recovered_cfg.base_url, primary_url);
+        assert_eq!(service.packs_config().base_url, primary_url);
+
+        let _ = std::fs::remove_dir_all(&root);
+        primary_handle.abort();
+        fallback_handle.abort();
+    }
+
+    #[tokio::test]
+    async fn download_uses_fallback_when_primary_is_down_or_asset_fails() {
+        use axum::{http::StatusCode, routing::get, Router};
+        use tokio::net::TcpListener;
+
+        let ryu_bytes = b"ryu-from-fallback";
+        let manifest = PackManifest {
+            id: "sf6".to_string(),
+            name: "Street Fighter 6".to_string(),
+            game_version: "1.0.0".to_string(),
+            palette: PackPalette {
+                start: "#000".to_string(),
+                end: "#fff".to_string(),
+            },
+            default_pair: None,
+            characters: vec![PackCharacter {
+                name: "Ryu".to_string(),
+                slug: "ryu".to_string(),
+                dlc: Some(false),
+                size_bytes: ryu_bytes.len() as u64,
+                sha256: Some(sha256_hex(ryu_bytes)),
+                thumb_sha256: None,
+            }],
+        };
+        let manifest_json = serde_json::to_string(&manifest).unwrap();
+
+        let primary_router = Router::new()
+            .route(
+                "/owner/repo/raw/branch/main/sf6/manifest.json",
+                get({
+                    let body = manifest_json.clone();
+                    move || {
+                        let body = body.clone();
+                        async move { (StatusCode::OK, body) }
+                    }
+                }),
+            )
+            .route(
+                "/owner/repo/raw/branch/main/sf6/characters/ryu.webp",
+                get(|| async { StatusCode::INTERNAL_SERVER_ERROR }),
+            );
+
+        let fallback_router = Router::new()
+            .route(
+                "/owner/repo/raw/branch/main/sf6/manifest.json",
+                get({
+                    let body = manifest_json.clone();
+                    move || {
+                        let body = body.clone();
+                        async move { (StatusCode::OK, body) }
+                    }
+                }),
+            )
+            .route(
+                "/owner/repo/raw/branch/main/sf6/characters/ryu.webp",
+                get(|| async { (StatusCode::OK, ryu_bytes.as_slice()) }),
+            );
+
+        let primary_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let primary_addr = primary_listener.local_addr().unwrap();
+        let primary_handle = tokio::spawn(async move {
+            let _ = axum::serve(primary_listener, primary_router).await;
+        });
+
+        let fallback_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let fallback_addr = fallback_listener.local_addr().unwrap();
+        let fallback_handle = tokio::spawn(async move {
+            let _ = axum::serve(fallback_listener, fallback_router).await;
+        });
+
+        let root1 = create_temp_dir("download-mid-fallback");
+        let replicants1 = Arc::new(
+            ReplicantStore::new(root1.join("replicants"), &BundleConfig::default()).unwrap(),
+        );
+        replicants1
+            .set_typed(
+                "packsConfig",
+                &PacksConfig {
+                    base_url: format!("http://{}", primary_addr),
+                    owner: "owner".to_string(),
+                    repo: "repo".to_string(),
+                    branch: "main".to_string(),
+                },
+            )
+            .unwrap();
+        let service1 = PacksService::new(replicants1, root1.join("packs"))
+            .with_retry_delay_ms(0)
+            .with_fallback_base_url(Some(format!("http://{}", fallback_addr)));
+        service1.download("sf6", false).await.unwrap();
+        assert_eq!(
+            std::fs::read(root1.join("packs/sf6/characters/ryu.webp")).unwrap(),
+            ryu_bytes
+        );
+
+        let root2 = create_temp_dir("download-full-fallback");
+        let replicants2 = Arc::new(
+            ReplicantStore::new(root2.join("replicants"), &BundleConfig::default()).unwrap(),
+        );
+        replicants2
+            .set_typed(
+                "packsConfig",
+                &PacksConfig {
+                    base_url: "http://127.0.0.1:1".to_string(),
+                    owner: "owner".to_string(),
+                    repo: "repo".to_string(),
+                    branch: "main".to_string(),
+                },
+            )
+            .unwrap();
+        let service2 = PacksService::new(replicants2, root2.join("packs"))
+            .with_retry_delay_ms(0)
+            .with_fallback_base_url(Some(format!("http://{}", fallback_addr)));
+        service2.download("sf6", false).await.unwrap();
+        assert_eq!(
+            std::fs::read(root2.join("packs/sf6/characters/ryu.webp")).unwrap(),
+            ryu_bytes
+        );
+
+        let _ = std::fs::remove_dir_all(&root1);
+        let _ = std::fs::remove_dir_all(&root2);
+        primary_handle.abort();
+        fallback_handle.abort();
     }
 }
