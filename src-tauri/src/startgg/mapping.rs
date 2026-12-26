@@ -256,10 +256,7 @@ pub fn format_station_name(station: Option<&StartGGStationNode>) -> Option<Strin
     None
 }
 
-pub fn map_set<F>(s: &StartGGSetNode, mut cache_participant_entrant: F) -> BracketSet
-where
-    F: FnMut(&str, &str),
-{
+pub fn map_set(s: &StartGGSetNode) -> BracketSet {
     let slot0 = s.slots.first();
     let slot1 = s.slots.get(1);
 
@@ -269,20 +266,6 @@ where
     let p2_participant = slot1
         .and_then(|sl| sl.entrant.as_ref())
         .and_then(|e| e.participants.first());
-
-    if let (Some(p1), Some(entrant0)) = (p1_participant, slot0.and_then(|sl| sl.entrant.as_ref())) {
-        let e_id = entrant0.id.to_string();
-        if !e_id.is_empty() {
-            cache_participant_entrant(&p1.id.to_string(), &e_id);
-        }
-    }
-
-    if let (Some(p2), Some(entrant1)) = (p2_participant, slot1.and_then(|sl| sl.entrant.as_ref())) {
-        let e_id = entrant1.id.to_string();
-        if !e_id.is_empty() {
-            cache_participant_entrant(&p2.id.to_string(), &e_id);
-        }
-    }
 
     let state = match s.state {
         Some(2) => "in_progress".to_string(),
@@ -377,13 +360,7 @@ where
     }
 }
 
-pub fn map_stream_queue_set<F>(
-    s: &StartGGStreamQueueSetNode,
-    mut cache_participant_entrant: F,
-) -> StreamQueueSet
-where
-    F: FnMut(&str, &str),
-{
+pub fn map_stream_queue_set(s: &StartGGStreamQueueSetNode) -> StreamQueueSet {
     let slot0 = s.slots.first();
     let slot1 = s.slots.get(1);
 
@@ -393,20 +370,6 @@ where
     let p2_participant = slot1
         .and_then(|sl| sl.entrant.as_ref())
         .and_then(|e| e.participants.first());
-
-    if let (Some(p1), Some(entrant0)) = (p1_participant, slot0.and_then(|sl| sl.entrant.as_ref())) {
-        let e_id = entrant0.id.to_string();
-        if !e_id.is_empty() {
-            cache_participant_entrant(&p1.id.to_string(), &e_id);
-        }
-    }
-
-    if let (Some(p2), Some(entrant1)) = (p2_participant, slot1.and_then(|sl| sl.entrant.as_ref())) {
-        let e_id = entrant1.id.to_string();
-        if !e_id.is_empty() {
-            cache_participant_entrant(&p2.id.to_string(), &e_id);
-        }
-    }
 
     let player1 = p1_participant.map(|p1| BracketPlayer {
         id: p1.id.to_string(),

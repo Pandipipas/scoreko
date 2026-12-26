@@ -944,16 +944,10 @@ async fn startgg_rpc_and_oauth_lifecycle_works_end_to_end() {
     assert_eq!(sets_arr.len(), 1);
     assert_eq!(sets_arr[0].get("id"), Some(&json!("801")));
     assert_eq!(sets_arr[0].get("state"), Some(&json!("in_progress")));
-    assert_eq!(
-        state
-            .replicants
-            .get("startggParticipantEntrantMap")
-            .unwrap(),
-        json!({
-            "101": "901",
-            "102": "902"
-        })
-    );
+    assert!(state
+        .replicants
+        .get("startggParticipantEntrantMap")
+        .is_none());
 
     let report_res = call_rpc(
         &app,
