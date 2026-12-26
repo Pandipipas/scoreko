@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia';
-import { computed, onScopeDispose, ref } from 'vue';
+import { computed, onScopeDispose, ref, watch } from 'vue';
+import { wsInitialized } from '@/bridge/client';
 import { attachedBracketReplicant, playersReplicant } from '@/bridge/replicants';
 import type { Schemas, ImportedPlayer } from '@/types';
 import { readStorageSnapshot, syncStateWithReplicant } from './store-sync';
@@ -382,18 +383,36 @@ export const usePlayersStore = defineStore('players', () => {
   };
 
   const runExpiredCleanup = () => {
+    // Wait until server init has hydrated players so stale/empty localStorage never wipes the roster.
+    if (!wsInitialized.value || replicant.data === undefined) {
+      return;
+    }
     const now = Math.floor(Date.now() / 1000);
     const expiredIds = pruneExpiredTournamentPlayers(now, getPinnedTournamentKeys());
     if (expiredIds.length > 0) {
       const next = { ...players.value };
+      let removedAny = false;
       expiredIds.forEach((id) => {
-        delete next[id];
+        if (id in next) {
+          delete next[id];
+          removedAny = true;
+        }
       });
-      players.value = next;
+      if (removedAny) {
+        players.value = next;
+      }
     }
   };
 
-  runExpiredCleanup();
+  watch(
+    wsInitialized,
+    (ready) => {
+      if (ready) {
+        runExpiredCleanup();
+      }
+    },
+    { immediate: true },
+  );
   const cleanupInterval = setInterval(runExpiredCleanup, 60 * 1000);
 
   onScopeDispose(() => clearInterval(cleanupInterval));

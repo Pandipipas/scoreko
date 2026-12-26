@@ -1,6 +1,9 @@
 // @vitest-environment happy-dom
-import { createPinia, setActivePinia } from 'pinia';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { createPinia, setActivePinia, type Pinia } from 'pinia';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { nextTick } from 'vue';
+import { handleWsMessage, wsInitialized } from '@/bridge/client';
+import { playersReplicant } from '@/bridge/replicants';
 import type { PlayerRowRecord } from '@/shared/players';
 import { usePlayersStore } from '../players';
 import {
@@ -27,10 +30,18 @@ const makeRow = (id: string, overrides: Partial<PlayerRowRecord> = {}): PlayerRo
 });
 
 describe('usePlayersStore tournament participation, expiration, merge safety, and batch ops', () => {
+  let activePinia: (Pinia & { _e?: { stop: () => void } }) | null = null;
+
   beforeEach(() => {
     localStorage.clear();
     setTournamentPlayersMap({});
-    setActivePinia(createPinia());
+    activePinia = createPinia();
+    setActivePinia(activePinia);
+  });
+
+  afterEach(() => {
+    activePinia?._e?.stop();
+    activePinia = null;
   });
 
   it('keeps tournament participation when saving a tournament player to the roster and cleans up on removePlayer', () => {
@@ -394,5 +405,70 @@ describe('usePlayersStore tournament participation, expiration, merge safety, an
       team: 'TeamB',
       country: 'JP',
     });
+  });
+
+  it('defers expired tournament cleanup until WS init so stale localStorage never wipes the roster', async () => {
+    vi.mocked(fetch).mockClear();
+    wsInitialized.value = false;
+    playersReplicant.data = undefined;
+
+    recordParticipations([
+      {
+        playerId: 'expired-temp',
+        tournamentOnly: true,
+        participation: {
+          source: 'startgg',
+          tournamentSlug: 'old-event',
+          tournamentName: 'Old Event',
+          expiresAt: 1000,
+        },
+      },
+    ]);
+
+    try {
+      const store = usePlayersStore();
+      await nextTick();
+
+      expect(playersReplicant.data).toBeUndefined();
+      expect(fetch).not.toHaveBeenCalled();
+      expect(isTournamentOnlyPlayer('expired-temp')).toBe(true);
+
+      handleWsMessage({
+        type: 'init',
+        replicants: {
+          players: {
+            'saved-1': {
+              gamertag: 'Daigo',
+              name: '',
+              team: '',
+              country: 'JP',
+              twitter: '',
+              twitch: '',
+              avatarUrl: '',
+              startggId: '',
+              challongeId: '',
+            },
+            'expired-temp': {
+              gamertag: 'TempGuest',
+              name: '',
+              team: '',
+              country: '',
+              twitter: '',
+              twitch: '',
+              avatarUrl: '',
+              startggId: '',
+              challongeId: '',
+            },
+          },
+        },
+      });
+      await nextTick();
+
+      expect(store.players['saved-1']?.gamertag).toBe('Daigo');
+      expect(store.players['expired-temp']).toBeUndefined();
+      expect(isTournamentOnlyPlayer('expired-temp')).toBe(false);
+    } finally {
+      wsInitialized.value = false;
+    }
   });
 });
