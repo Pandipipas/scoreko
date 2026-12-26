@@ -87,6 +87,23 @@ describe('players', () => {
     });
   });
 
+  it('generates distinct IDs when importing CSV without an ID column even with duplicate gamertags', () => {
+    const csv = ['Gamertag,Team,Country', 'Alex,TeamA,US', 'Alex,TeamB,JP'].join('\n');
+
+    const parsed = parsePlayersCsv(csv);
+    const entries = Object.entries(parsed.players);
+
+    expect(parsed.invalidRows).toBe(0);
+    expect(entries).toHaveLength(2);
+    expect(entries[0]![0]).not.toBe('Alex');
+    expect(entries[1]![0]).not.toBe('Alex');
+    expect(entries[0]![0]).not.toBe(entries[1]![0]);
+    expect(entries.map(([, p]) => ({ gamertag: p.gamertag, team: p.team, country: p.country }))).toEqual([
+      { gamertag: 'Alex', team: 'TeamA', country: 'US' },
+      { gamertag: 'Alex', team: 'TeamB', country: 'JP' },
+    ]);
+  });
+
   it('rejects empty CSV files, missing Gamertag headers, and malformed JSON backups', () => {
     expect(() => parsePlayersCsv('Gamertag,Team')).toThrow(
       'CSV file does not contain any player rows',
