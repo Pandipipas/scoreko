@@ -4,6 +4,7 @@ pub const APP_IDENTIFIER: &str = "com.scoreko.desktop";
 pub const DEFAULT_GITHUB_OWNER: &str = "Pandipipas";
 pub const DEFAULT_GITHUB_REPO: &str = "scoreko";
 pub const DEFAULT_PACKS_REPO_BASE_URL: &str = "https://gitea.panver.cloud/";
+pub const FALLBACK_PACKS_REPO_BASE_URL: &str = "https://github.com/";
 pub const DEFAULT_PACKS_REPO_OWNER: &str = "Pandipipas";
 pub const DEFAULT_PACKS_REPO_NAME: &str = "scoreko-packs";
 pub const DEFAULT_PACKS_REPO_BRANCH: &str = "main";

@@ -613,7 +613,7 @@ mod tests {
                 .get("packsConfig")
                 .and_then(|v| v.get("baseUrl"))
                 .and_then(|v| v.as_str()),
-            Some("https://gitea.panver.cloud/")
+            Some(crate::brand::DEFAULT_PACKS_REPO_BASE_URL)
         );
 
         let _ = fs::remove_dir_all(&dir);
