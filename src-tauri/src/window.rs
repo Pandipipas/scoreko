@@ -115,6 +115,22 @@ mod tests {
             Some(CONTENT_SECURITY_POLICY)
         );
 
+        let windows = conf
+            .pointer("/app/windows")
+            .and_then(Value::as_array)
+            .unwrap();
+        for label in ["main", "update", "changelog"] {
+            let win = windows
+                .iter()
+                .find(|w| w.get("label").and_then(Value::as_str) == Some(label))
+                .unwrap_or_else(|| panic!("missing window config for '{label}'"));
+            assert_eq!(
+                win.get("create").and_then(Value::as_bool),
+                Some(false),
+                "window '{label}' should be created on demand"
+            );
+        }
+
         let changelog_cap: Value = serde_json::from_str(
             &std::fs::read_to_string(manifest_dir.join("capabilities").join("changelog.json"))
                 .unwrap(),
