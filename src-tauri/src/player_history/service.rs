@@ -1,13 +1,13 @@
 use std::collections::{HashMap, HashSet};
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, bail, Result};
 use parking_lot::RwLock;
 use tokio::sync::Mutex as AsyncMutex;
-use tracing::warn;
+use tracing::{error, warn};
 
 use crate::challonge::service::ChallongeService;
 use crate::player_history::{
@@ -19,7 +19,7 @@ use crate::player_history::{
 };
 use crate::replicants::ReplicantStore;
 use crate::startgg::service::StartggService;
-use crate::util::fs::write_atomic;
+use crate::util::fs::{backup_corrupt_file, read_to_string_with_retry, write_atomic};
 
 const DEFAULT_MAX_TOURNAMENTS_PER_PROVIDER: usize = 25;
 const MAX_RECENT_SETS: usize = 25;
@@ -34,6 +34,7 @@ pub struct PlayerHistoryService {
     file_mutex: Arc<AsyncMutex<()>>,
     sync_mutex: Arc<AsyncMutex<()>>,
     is_syncing: Arc<AtomicBool>,
+    blocked_by_load_error: Arc<AtomicBool>,
 }
 
 impl PlayerHistoryService {
@@ -43,7 +44,7 @@ impl PlayerHistoryService {
         startgg_service: Arc<StartggService>,
         challonge_service: Arc<ChallongeService>,
     ) -> Self {
-        let loaded = load_store_file(&file_path);
+        let (loaded, load_failed_without_backup) = load_store_file(&file_path);
         Self {
             file_path,
             replicants,
@@ -53,11 +54,18 @@ impl PlayerHistoryService {
             file_mutex: Arc::new(AsyncMutex::new(())),
             sync_mutex: Arc::new(AsyncMutex::new(())),
             is_syncing: Arc::new(AtomicBool::new(false)),
+            blocked_by_load_error: Arc::new(AtomicBool::new(load_failed_without_backup)),
         }
     }
 
     async fn persist_async(&self) -> Result<()> {
         let _guard = self.file_mutex.lock().await;
+        if self.blocked_by_load_error.load(Ordering::Relaxed) && self.file_path.is_file() {
+            bail!(
+                "Refusing to overwrite {} after a startup read error without backup",
+                self.file_path.display()
+            );
+        }
         let snapshot = self.data.read().clone();
         let path = self.file_path.clone();
         tokio::task::spawn_blocking(move || write_store_file_sync(&path, &snapshot))
@@ -1141,26 +1149,60 @@ fn ensure_participant(
     });
 }
 
-fn load_store_file(path: &Path) -> PlayerHistoryStoreFile {
+fn load_store_file(path: &Path) -> (PlayerHistoryStoreFile, bool) {
     if !path.is_file() {
-        return PlayerHistoryStoreFile::empty();
+        return (PlayerHistoryStoreFile::empty(), false);
     }
-    match fs::read_to_string(path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<PlayerHistoryStoreFile>(&raw).ok())
-    {
-        Some(mut loaded) => {
-            if loaded.version == 0 {
-                loaded.version = PLAYER_HISTORY_SCHEMA_VERSION;
+
+    match read_to_string_with_retry(path, 3, Duration::from_millis(50)) {
+        Ok(raw) => match serde_json::from_str::<PlayerHistoryStoreFile>(&raw) {
+            Ok(mut loaded) => {
+                if loaded.version == 0 {
+                    loaded.version = PLAYER_HISTORY_SCHEMA_VERSION;
+                }
+                (loaded, false)
             }
-            loaded
+            Err(parse_err) => match backup_corrupt_file(path) {
+                Ok(backup_path) => {
+                    warn!(
+                        "Corrupted player history file {:?} ({}); backed up to {:?} and starting empty",
+                        path, parse_err, backup_path
+                    );
+                    (PlayerHistoryStoreFile::empty(), false)
+                }
+                Err(backup_err) => {
+                    error!(
+                        "Corrupted player history file {:?} ({}) and failed to back up ({:#}); keeping file untouched",
+                        path, parse_err, backup_err
+                    );
+                    (PlayerHistoryStoreFile::empty(), true)
+                }
+            },
+        },
+        Err(io_err) if io_err.kind() == std::io::ErrorKind::InvalidData => {
+            match backup_corrupt_file(path) {
+                Ok(backup_path) => {
+                    warn!(
+                        "Unreadable (non-UTF8) player history file {:?} ({}); backed up to {:?} and starting empty",
+                        path, io_err, backup_path
+                    );
+                    (PlayerHistoryStoreFile::empty(), false)
+                }
+                Err(backup_err) => {
+                    error!(
+                        "Unreadable player history file {:?} ({}) and failed to back up ({:#}); keeping file untouched",
+                        path, io_err, backup_err
+                    );
+                    (PlayerHistoryStoreFile::empty(), true)
+                }
+            }
         }
-        None => {
-            warn!(
-                "Corrupted or unreadable player history file {:?}; starting empty",
-                path
+        Err(io_err) => {
+            error!(
+                "Failed to read player history file {:?} ({}); refusing to overwrite on save",
+                path, io_err
             );
-            PlayerHistoryStoreFile::empty()
+            (PlayerHistoryStoreFile::empty(), true)
         }
     }
 }
@@ -1176,6 +1218,7 @@ mod tests {
     use axum::routing::{get, post};
     use axum::{Json, Router};
     use serde_json::{json, Value};
+    use std::fs;
     use std::sync::atomic::AtomicUsize;
     use std::time::{SystemTime, UNIX_EPOCH};
     use tokio::net::TcpListener;
@@ -1568,6 +1611,26 @@ mod tests {
         assert_eq!(profile.summary.tournaments_count, 2);
         assert_eq!(profile.summary.sets_won, 2);
         assert_eq!(profile.summary.first_places, 2);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn backs_up_corrupt_player_history_file_on_startup() {
+        let dir = temp_dir("corrupt_history");
+        let history_path = dir.join("player-history.json");
+        let broken_json = r#"{"version":1,"tournaments":{"bad""#;
+        fs::write(&history_path, broken_json).unwrap();
+
+        let (svc, _, _) = make_service(&dir, None, None);
+        let summary = svc.get_summary();
+        assert_eq!(summary.synced_tournaments_count, 0);
+        assert_eq!(summary.total_sets_count, 0);
+
+        let backup_path = dir.join("player-history.json.corrupt");
+        assert!(backup_path.is_file());
+        assert_eq!(fs::read_to_string(&backup_path).unwrap(), broken_json);
+        assert!(!history_path.exists());
 
         let _ = fs::remove_dir_all(&dir);
     }

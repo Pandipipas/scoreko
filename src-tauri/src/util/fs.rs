@@ -1,10 +1,71 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 
 static TMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+pub fn read_to_string_with_retry(
+    file_path: &Path,
+    attempts: usize,
+    delay: Duration,
+) -> std::io::Result<String> {
+    let max_attempts = attempts.max(1);
+    let mut last_err = None;
+
+    for attempt in 0..max_attempts {
+        match fs::read_to_string(file_path) {
+            Ok(content) => return Ok(content),
+            Err(err) => {
+                let non_retryable = matches!(
+                    err.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData
+                );
+                if non_retryable || attempt + 1 >= max_attempts {
+                    return Err(err);
+                }
+                last_err = Some(err);
+                std::thread::sleep(delay);
+            }
+        }
+    }
+
+    Err(last_err.unwrap_or_else(|| std::io::Error::other("read retry exhausted")))
+}
+
+pub fn backup_corrupt_file(file_path: &Path) -> Result<PathBuf> {
+    let file_name = file_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file");
+
+    let mut backup_path = file_path.with_file_name(format!("{}.corrupt", file_name));
+    if backup_path.exists() {
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        backup_path = file_path.with_file_name(format!("{}.{}.corrupt", file_name, ts));
+        let mut suffix = 1u32;
+        while backup_path.exists() {
+            backup_path =
+                file_path.with_file_name(format!("{}.{}.{}.corrupt", file_name, ts, suffix));
+            suffix += 1;
+        }
+    }
+
+    fs::rename(file_path, &backup_path).with_context(|| {
+        format!(
+            "Failed to back up corrupted file {} to {}",
+            file_path.display(),
+            backup_path.display()
+        )
+    })?;
+
+    Ok(backup_path)
+}
 
 pub fn write_atomic(file_path: &Path, data: &[u8]) -> Result<()> {
     if let Some(parent) = file_path.parent() {
@@ -118,5 +179,28 @@ mod tests {
 
         write_atomic(&target, b"{\"v\":2}").unwrap();
         assert_eq!(fs::read_to_string(&target).unwrap(), "{\"v\":2}");
+    }
+
+    #[test]
+    fn backs_up_corrupt_file_without_clobbering_previous_backups() {
+        let dir = TestDir::new("corrupt-backup");
+        let target = dir.path().join("players.json");
+
+        fs::write(&target, b"{truncated").unwrap();
+        let first_backup = backup_corrupt_file(&target).unwrap();
+        assert_eq!(first_backup, dir.path().join("players.json.corrupt"));
+        assert!(!target.exists());
+        assert_eq!(fs::read_to_string(&first_backup).unwrap(), "{truncated");
+
+        fs::write(&target, b"{broken-again").unwrap();
+        let second_backup = backup_corrupt_file(&target).unwrap();
+        assert_ne!(second_backup, first_backup);
+        assert!(second_backup
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap()
+            .ends_with(".corrupt"));
+        assert_eq!(fs::read_to_string(&first_backup).unwrap(), "{truncated");
+        assert_eq!(fs::read_to_string(&second_backup).unwrap(), "{broken-again");
     }
 }
