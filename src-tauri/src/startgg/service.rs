@@ -3,7 +3,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::anyhow;
-use futures_util::future::{join_all, try_join_all};
 use futures_util::stream::{self, StreamExt, TryStreamExt};
 use ring::digest::{digest, SHA256};
 use serde_json::{json, Value};
@@ -52,6 +51,7 @@ use crate::util::cache::RequestCache;
 use crate::util::oauth_server::OAuthServer;
 use crate::util::token_store::{hex_encode, TokenStore};
 
+const PAGE_FETCH_CONCURRENCY: usize = 4;
 const ENRICH_TOURNAMENTS_LIMIT: usize = RECENT_TOURNAMENTS_LIMIT;
 const MAX_ENRICH_PAGES_PER_TOURNAMENT: i64 = 3;
 const MAX_ENRICH_EXTRA_PAGE_REQUESTS: usize = 18;
@@ -210,7 +210,6 @@ impl StartggService {
         };
 
         const MAX_PARTICIPANT_PAGES: i64 = 50;
-        const PAGE_FETCH_CONCURRENCY: usize = 4;
         let api_total_pages = tournament.participants.page_info.total_pages.unwrap_or(1);
         let total_pages = api_total_pages.clamp(1, MAX_PARTICIPANT_PAGES);
 
@@ -414,7 +413,6 @@ impl StartggService {
                 };
 
                 const MAX_SET_PAGES: i64 = 20;
-                const PAGE_FETCH_CONCURRENCY: usize = 4;
                 let total_pages = phase_group
                     .sets
                     .page_info
@@ -672,26 +670,29 @@ impl StartggService {
                     .collect();
 
                 if total_pages > 1 {
-                    let mut page_futures = Vec::with_capacity((total_pages - 1) as usize);
-                    for p in 2..=total_pages {
-                        let api = api_client.clone();
-                        let e_id = event_id_owned.clone();
-                        let tok = token_owned.clone();
-                        page_futures.push(async move {
-                            api.request_startgg::<StartGGEventStandingsResponse>(
-                                EVENT_STANDINGS_QUERY,
-                                json!({
-                                    "eventId": e_id,
-                                    "page": p,
-                                    "perPage": PER_PAGE,
-                                }),
-                                &tok,
-                                3,
-                            )
-                            .await
-                        });
-                    }
-                    let pages = try_join_all(page_futures).await.map_err(|e| anyhow!(e))?;
+                    let pages: Vec<StartGGEventStandingsResponse> = stream::iter(2..=total_pages)
+                        .map(|p| {
+                            let api = api_client.clone();
+                            let e_id = event_id_owned.clone();
+                            let tok = token_owned.clone();
+                            async move {
+                                api.request_startgg::<StartGGEventStandingsResponse>(
+                                    EVENT_STANDINGS_QUERY,
+                                    json!({
+                                        "eventId": e_id,
+                                        "page": p,
+                                        "perPage": PER_PAGE,
+                                    }),
+                                    &tok,
+                                    3,
+                                )
+                                .await
+                            }
+                        })
+                        .buffered(PAGE_FETCH_CONCURRENCY)
+                        .try_collect()
+                        .await
+                        .map_err(|e| anyhow!(e))?;
                     for page in pages {
                         if let Some(s) = page.event.and_then(|e| e.standings) {
                             standings.extend(s.nodes.iter().filter_map(map_standing));
@@ -762,12 +763,20 @@ impl StartggService {
                     return Ok(Vec::new());
                 };
 
-                let total_pages = conn
+                const MAX_STATION_PAGES: i64 = 20;
+                let api_total_pages = conn
                     .page_info
                     .as_ref()
                     .and_then(|p| p.total_pages)
                     .unwrap_or(1)
                     .max(1);
+                if api_total_pages > MAX_STATION_PAGES {
+                    warn!(
+                        "start.gg stations for {} reported {} pages; capping at {}",
+                        slug_owned, api_total_pages, MAX_STATION_PAGES
+                    );
+                }
+                let total_pages = api_total_pages.min(MAX_STATION_PAGES);
 
                 let map_node = |node: &StartGGStationNode| -> Option<TournamentStation> {
                     let id = node.id.as_ref()?.to_string();
@@ -786,26 +795,30 @@ impl StartggService {
                     conn.nodes.iter().filter_map(map_node).collect();
 
                 if total_pages > 1 {
-                    let mut page_futures = Vec::with_capacity((total_pages - 1) as usize);
-                    for p in 2..=total_pages {
-                        let api = api_client.clone();
-                        let s_owned = slug_owned.clone();
-                        let tok = token_owned.clone();
-                        page_futures.push(async move {
-                            api.request_startgg::<StartGGTournamentStationsResponse>(
-                                TOURNAMENT_STATIONS_QUERY,
-                                json!({
-                                    "slug": s_owned,
-                                    "page": p,
-                                    "perPage": PER_PAGE,
-                                }),
-                                &tok,
-                                3,
-                            )
+                    let pages: Vec<StartGGTournamentStationsResponse> =
+                        stream::iter(2..=total_pages)
+                            .map(|p| {
+                                let api = api_client.clone();
+                                let s_owned = slug_owned.clone();
+                                let tok = token_owned.clone();
+                                async move {
+                                    api.request_startgg::<StartGGTournamentStationsResponse>(
+                                        TOURNAMENT_STATIONS_QUERY,
+                                        json!({
+                                            "slug": s_owned,
+                                            "page": p,
+                                            "perPage": PER_PAGE,
+                                        }),
+                                        &tok,
+                                        3,
+                                    )
+                                    .await
+                                }
+                            })
+                            .buffered(PAGE_FETCH_CONCURRENCY)
+                            .try_collect()
                             .await
-                        });
-                    }
-                    let pages = try_join_all(page_futures).await.map_err(|e| anyhow!(e))?;
+                            .map_err(|e| anyhow!(e))?;
                     for page in pages {
                         if let Some(c) = page.tournament.and_then(|t| t.stations) {
                             stations.extend(c.nodes.iter().filter_map(map_node));
@@ -1042,26 +1055,29 @@ impl StartggService {
                     conn.nodes.iter().filter_map(map_seed).collect();
 
                 if total_pages > 1 {
-                    let mut page_futures = Vec::with_capacity((total_pages - 1) as usize);
-                    for p in 2..=total_pages {
-                        let api = api_client.clone();
-                        let pid = phase_id_owned.clone();
-                        let tok = token_owned.clone();
-                        page_futures.push(async move {
-                            api.request_startgg::<StartGGPhaseSeedsResponse>(
-                                PHASE_SEEDS_QUERY,
-                                json!({
-                                    "phaseId": pid,
-                                    "page": p,
-                                    "perPage": PER_PAGE,
-                                }),
-                                &tok,
-                                3,
-                            )
-                            .await
-                        });
-                    }
-                    let pages = try_join_all(page_futures).await.map_err(|e| anyhow!(e))?;
+                    let pages: Vec<StartGGPhaseSeedsResponse> = stream::iter(2..=total_pages)
+                        .map(|p| {
+                            let api = api_client.clone();
+                            let pid = phase_id_owned.clone();
+                            let tok = token_owned.clone();
+                            async move {
+                                api.request_startgg::<StartGGPhaseSeedsResponse>(
+                                    PHASE_SEEDS_QUERY,
+                                    json!({
+                                        "phaseId": pid,
+                                        "page": p,
+                                        "perPage": PER_PAGE,
+                                    }),
+                                    &tok,
+                                    3,
+                                )
+                                .await
+                            }
+                        })
+                        .buffered(PAGE_FETCH_CONCURRENCY)
+                        .try_collect()
+                        .await
+                        .map_err(|e| anyhow!(e))?;
                     for page in pages {
                         if let Some(c) = page.phase.and_then(|p| p.seeds) {
                             entries.extend(c.nodes.iter().filter_map(map_seed));
@@ -1241,30 +1257,32 @@ impl StartggService {
         let search_str = trimmed.to_string();
         let token_owned = token.to_string();
 
-        let futures = recent_subset.into_iter().map(|t| {
-            let client = api_client.clone();
-            let search = search_str.clone();
-            let tok = token_owned.clone();
-            async move {
-                let res: Result<StartGGTournamentParticipantsResponse, String> = client
-                    .request_startgg(
-                        SEARCH_TOURNAMENT_PARTICIPANTS_QUERY,
-                        json!({ "slug": t.slug, "search": search }),
-                        &tok,
-                        2,
-                    )
-                    .await;
-                Ok::<(String, Vec<StartGGParticipantNode>), String>((
-                    t.name,
-                    res.ok()
-                        .and_then(|r| r.tournament)
-                        .map(|h| h.participants.nodes)
-                        .unwrap_or_default(),
-                ))
-            }
-        });
-
-        let batch = try_join_all(futures).await?;
+        let batch: Vec<(String, Vec<StartGGParticipantNode>)> = stream::iter(recent_subset)
+            .map(|t| {
+                let client = api_client.clone();
+                let search = search_str.clone();
+                let tok = token_owned.clone();
+                async move {
+                    let res: Result<StartGGTournamentParticipantsResponse, String> = client
+                        .request_startgg(
+                            SEARCH_TOURNAMENT_PARTICIPANTS_QUERY,
+                            json!({ "slug": t.slug, "search": search }),
+                            &tok,
+                            2,
+                        )
+                        .await;
+                    Ok::<(String, Vec<StartGGParticipantNode>), String>((
+                        t.name,
+                        res.ok()
+                            .and_then(|r| r.tournament)
+                            .map(|h| h.participants.nodes)
+                            .unwrap_or_default(),
+                    ))
+                }
+            })
+            .buffered(PAGE_FETCH_CONCURRENCY)
+            .try_collect()
+            .await?;
         let mut results: Vec<StartGGProfileLookup> = Vec::new();
         let mut seen: HashMap<String, usize> = HashMap::new();
 
@@ -1324,29 +1342,31 @@ impl StartggService {
                     return Ok(HashMap::new());
                 }
 
-                let page1_futures = recent_subset.iter().map(|t| {
-                    let client = self.api_client.clone();
-                    let slug = t.slug.clone();
-                    let name = t.name.clone();
-                    let tok = token_owned.clone();
-                    async move {
-                        let res: Result<StartGGTournamentParticipantsResponse, String> = client
-                            .request_startgg(
-                                TOURNAMENT_PARTICIPANTS_QUERY,
-                                json!({
-                                    "slug": slug,
-                                    "page": 1,
-                                    "perPage": PARTICIPANTS_PAGE_SIZE,
-                                }),
-                                &tok,
-                                2,
-                            )
-                            .await;
-                        (slug, name, res)
-                    }
-                });
-
-                let page1_results = join_all(page1_futures).await;
+                let page1_results = stream::iter(recent_subset)
+                    .map(|t| {
+                        let client = self.api_client.clone();
+                        let slug = t.slug;
+                        let name = t.name;
+                        let tok = token_owned.clone();
+                        async move {
+                            let res: Result<StartGGTournamentParticipantsResponse, String> = client
+                                .request_startgg(
+                                    TOURNAMENT_PARTICIPANTS_QUERY,
+                                    json!({
+                                        "slug": slug,
+                                        "page": 1,
+                                        "perPage": PARTICIPANTS_PAGE_SIZE,
+                                    }),
+                                    &tok,
+                                    2,
+                                )
+                                .await;
+                            (slug, name, res)
+                        }
+                    })
+                    .buffered(PAGE_FETCH_CONCURRENCY)
+                    .collect::<Vec<_>>()
+                    .await;
                 let mut index: HashMap<String, StartGGProfileLookup> = HashMap::new();
                 let mut any_success = false;
                 let mut extra_pages: Vec<(String, String, i64)> = Vec::new();
@@ -1386,27 +1406,32 @@ impl StartggService {
                 }
 
                 if !extra_pages.is_empty() {
-                    let extra_futures = extra_pages.into_iter().map(|(slug, name, page)| {
-                        let client = self.api_client.clone();
-                        let tok = token_owned.clone();
-                        async move {
-                            let res: Result<StartGGTournamentParticipantsResponse, String> = client
-                                .request_startgg(
-                                    TOURNAMENT_PARTICIPANTS_QUERY,
-                                    json!({
-                                        "slug": slug,
-                                        "page": page,
-                                        "perPage": PARTICIPANTS_PAGE_SIZE,
-                                    }),
-                                    &tok,
-                                    2,
-                                )
-                                .await;
-                            (name, res)
-                        }
-                    });
+                    let extra_results = stream::iter(extra_pages)
+                        .map(|(slug, name, page)| {
+                            let client = self.api_client.clone();
+                            let tok = token_owned.clone();
+                            async move {
+                                let res: Result<StartGGTournamentParticipantsResponse, String> =
+                                    client
+                                        .request_startgg(
+                                            TOURNAMENT_PARTICIPANTS_QUERY,
+                                            json!({
+                                                "slug": slug,
+                                                "page": page,
+                                                "perPage": PARTICIPANTS_PAGE_SIZE,
+                                            }),
+                                            &tok,
+                                            2,
+                                        )
+                                        .await;
+                                (name, res)
+                            }
+                        })
+                        .buffered(PAGE_FETCH_CONCURRENCY)
+                        .collect::<Vec<_>>()
+                        .await;
 
-                    for (name, res) in join_all(extra_futures).await {
+                    for (name, res) in extra_results {
                         let Ok(data) = res else {
                             continue;
                         };
@@ -1579,11 +1604,9 @@ impl StartggService {
         token: &str,
     ) -> Result<TournamentHistoryRecord, String> {
         const STANDINGS_PER_PAGE: i64 = 64;
-        const STANDINGS_MAX_PAGES: i64 = 4;
+        const STANDINGS_MAX_PAGES: i64 = 50;
         const SETS_PER_PAGE: i64 = 35;
-        const SETS_MAX_PAGES: i64 = 10;
-
-        const PAGE_FETCH_CONCURRENCY: usize = 4;
+        const SETS_MAX_PAGES: i64 = 200;
 
         let (first_standings, first_sets): (
             StartGGHistoryEventStandingsResponse,
@@ -1612,14 +1635,21 @@ impl StartggService {
         )?;
 
         let mut standing_nodes: Vec<StartGGHistoryStandingNode> = Vec::new();
-        let standings_total_pages = first_standings
+        let standings_api_total_pages = first_standings
             .event
             .as_ref()
             .and_then(|e| e.standings.as_ref())
             .and_then(|s| s.page_info.as_ref())
             .and_then(|p| p.total_pages)
             .unwrap_or(1)
-            .clamp(1, STANDINGS_MAX_PAGES);
+            .max(1);
+        if standings_api_total_pages > STANDINGS_MAX_PAGES {
+            warn!(
+                "start.gg history standings for event {} ({}) reported {} pages; capping at {}",
+                event.id, event.name, standings_api_total_pages, STANDINGS_MAX_PAGES
+            );
+        }
+        let standings_total_pages = standings_api_total_pages.min(STANDINGS_MAX_PAGES);
 
         if let Some(conn) = first_standings.event.and_then(|e| e.standings) {
             standing_nodes.extend(conn.nodes);
@@ -1721,14 +1751,21 @@ impl StartggService {
         }
 
         let mut set_nodes: Vec<StartGGHistorySetNode> = Vec::new();
-        let sets_total_pages = first_sets
+        let sets_api_total_pages = first_sets
             .event
             .as_ref()
             .and_then(|e| e.sets.as_ref())
             .and_then(|s| s.page_info.as_ref())
             .and_then(|p| p.total_pages)
             .unwrap_or(1)
-            .clamp(1, SETS_MAX_PAGES);
+            .max(1);
+        if sets_api_total_pages > SETS_MAX_PAGES {
+            warn!(
+                "start.gg history sets for event {} ({}) reported {} pages; capping at {}",
+                event.id, event.name, sets_api_total_pages, SETS_MAX_PAGES
+            );
+        }
+        let sets_total_pages = sets_api_total_pages.min(SETS_MAX_PAGES);
 
         if let Some(conn) = first_sets.event.and_then(|e| e.sets) {
             set_nodes.extend(conn.nodes);
@@ -3093,6 +3130,234 @@ mod tests {
         assert_eq!(calls[1]["setId"], json!("set-event-b"));
         assert_eq!(calls[1]["winnerId"], json!("eB-1"));
         assert!(calls[1].get("isDQ").is_none());
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn fetch_event_history_snapshot_fetches_past_350_sets_with_bounded_concurrency() {
+        let in_flight = Arc::new(AtomicUsize::new(0));
+        let max_in_flight = Arc::new(AtomicUsize::new(0));
+        let in_flight_clone = in_flight.clone();
+        let max_in_flight_clone = max_in_flight.clone();
+
+        let mock_app = Router::new().route(
+            "/gql",
+            post(move |Json(body): Json<Value>| {
+                let in_flight = in_flight_clone.clone();
+                let max_in_flight = max_in_flight_clone.clone();
+                async move {
+                    let query = body.get("query").and_then(Value::as_str).unwrap_or("");
+                    let vars = body.get("variables").cloned().unwrap_or(Value::Null);
+
+                    if query.contains("HistoryEventStandings") {
+                        return Json(json!({
+                            "data": {
+                                "event": {
+                                    "standings": {
+                                        "pageInfo": { "totalPages": 1 },
+                                        "nodes": [
+                                            { "placement": 1, "entrant": { "id": 1, "name": "P1", "initialSeedNum": 1, "participants": [{ "id": 101, "gamerTag": "P1", "prefix": null, "player": { "id": 1001 }, "user": null }] } },
+                                            { "placement": 2, "entrant": { "id": 2, "name": "P2", "initialSeedNum": 2, "participants": [{ "id": 102, "gamerTag": "P2", "prefix": null, "player": { "id": 1002 }, "user": null }] } }
+                                        ]
+                                    }
+                                }
+                            }
+                        }));
+                    }
+
+                    if query.contains("HistoryEventSets") {
+                        let page = vars.get("page").and_then(Value::as_i64).unwrap_or(1);
+                        let current = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                        max_in_flight.fetch_max(current, Ordering::SeqCst);
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                        in_flight.fetch_sub(1, Ordering::SeqCst);
+
+                        let nodes: Vec<Value> = (0..35)
+                            .map(|idx| {
+                                let set_id = (page - 1) * 35 + idx + 1;
+                                json!({
+                                    "id": set_id,
+                                    "fullRoundText": "Winners Round 1",
+                                    "round": 1,
+                                    "winnerId": 1,
+                                    "completedAt": 1700000000 + set_id,
+                                    "slots": [
+                                        { "entrant": { "id": 1, "name": "P1", "participants": [{ "id": 101, "gamerTag": "P1", "prefix": null }] }, "standing": { "stats": { "score": { "value": 2 } } } },
+                                        { "entrant": { "id": 2, "name": "P2", "participants": [{ "id": 102, "gamerTag": "P2", "prefix": null }] }, "standing": { "stats": { "score": { "value": 0 } } } }
+                                    ]
+                                })
+                            })
+                            .collect();
+
+                        return Json(json!({
+                            "data": {
+                                "event": {
+                                    "sets": {
+                                        "pageInfo": { "totalPages": 12 },
+                                        "nodes": nodes
+                                    }
+                                }
+                            }
+                        }));
+                    }
+
+                    Json(json!({ "data": {} }))
+                }
+            }),
+        );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, mock_app).await;
+        });
+
+        let temp_dir = std::env::temp_dir().join(format!(
+            "scoreko_startgg_history_pages_{}",
+            std::process::id()
+        ));
+        let bundle_config = Arc::new(BundleConfig::default());
+        let replicants = Arc::new(ReplicantStore::new(temp_dir.clone(), &bundle_config).unwrap());
+        let token_store = Arc::new(TokenStore::new(
+            replicants.clone(),
+            temp_dir.join("key.txt"),
+        ));
+        let oauth_server = Arc::new(OAuthServer::default_startgg(9095));
+        let api_client = StartggApiClient::new().with_endpoint(format!("http://{}/gql", addr));
+        let service = StartggService::new(replicants, bundle_config, token_store, oauth_server)
+            .with_api_client(api_client);
+
+        let tournament = StartGGHistoryTournament {
+            id: "t-1".to_string(),
+            name: "Big Major".to_string(),
+            slug: "tournament/big-major".to_string(),
+            url: None,
+            start_at: Some(1700000000),
+            end_at: Some(1700010000),
+            completed: true,
+            num_attendees: Some(256),
+            events: Vec::new(),
+        };
+        let event = StartGGHistoryEvent {
+            id: "ev-1".to_string(),
+            name: "SF6 Singles".to_string(),
+            num_entrants: Some(256),
+            completed: true,
+            game_name: Some("Street Fighter 6".to_string()),
+        };
+
+        let snapshot = service
+            .fetch_event_history_snapshot(&tournament, &event, "tok")
+            .await
+            .unwrap();
+
+        assert_eq!(snapshot.sets.len(), 12 * 35);
+        assert!(
+            max_in_flight.load(Ordering::SeqCst) <= PAGE_FETCH_CONCURRENCY,
+            "peak in-flight set page requests {} exceeded {}",
+            max_in_flight.load(Ordering::SeqCst),
+            PAGE_FETCH_CONCURRENCY
+        );
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn build_recent_participants_index_bounds_concurrent_requests() {
+        let in_flight = Arc::new(AtomicUsize::new(0));
+        let max_in_flight = Arc::new(AtomicUsize::new(0));
+        let in_flight_clone = in_flight.clone();
+        let max_in_flight_clone = max_in_flight.clone();
+
+        let mock_app = Router::new().route(
+            "/gql",
+            post(move |Json(body): Json<Value>| {
+                let in_flight = in_flight_clone.clone();
+                let max_in_flight = max_in_flight_clone.clone();
+                async move {
+                    let query = body.get("query").and_then(Value::as_str).unwrap_or("");
+                    let vars = body.get("variables").cloned().unwrap_or(Value::Null);
+
+                    if query.contains("RecentTournaments") {
+                        let nodes: Vec<Value> = (1..=8)
+                            .map(|i| {
+                                json!({
+                                    "id": i,
+                                    "name": format!("Weekly {}", i),
+                                    "slug": format!("tournament/weekly-{}", i),
+                                    "startAt": 1000 + i,
+                                    "endAt": 1100 + i
+                                })
+                            })
+                            .collect();
+                        return Json(json!({
+                            "data": { "currentUser": { "tournaments": { "nodes": nodes } } }
+                        }));
+                    }
+
+                    if query.contains("TournamentParticipants") {
+                        let slug = vars.get("slug").and_then(Value::as_str).unwrap_or("");
+                        let page = vars.get("page").and_then(Value::as_i64).unwrap_or(1);
+                        let current = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                        max_in_flight.fetch_max(current, Ordering::SeqCst);
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                        in_flight.fetch_sub(1, Ordering::SeqCst);
+
+                        return Json(json!({
+                            "data": {
+                                "tournament": {
+                                    "participants": {
+                                        "pageInfo": { "totalPages": 3 },
+                                        "nodes": [{
+                                            "id": page,
+                                            "gamerTag": format!("Player-{}-p{}", slug, page),
+                                            "prefix": null,
+                                            "user": null
+                                        }]
+                                    }
+                                }
+                            }
+                        }));
+                    }
+
+                    Json(json!({ "data": {} }))
+                }
+            }),
+        );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, mock_app).await;
+        });
+
+        let temp_dir = std::env::temp_dir().join(format!(
+            "scoreko_startgg_enrich_concurrency_{}",
+            std::process::id()
+        ));
+        let bundle_config = Arc::new(BundleConfig::default());
+        let replicants = Arc::new(ReplicantStore::new(temp_dir.clone(), &bundle_config).unwrap());
+        let token_store = Arc::new(TokenStore::new(
+            replicants.clone(),
+            temp_dir.join("key.txt"),
+        ));
+        let oauth_server = Arc::new(OAuthServer::default_startgg(9096));
+        let api_client = StartggApiClient::new().with_endpoint(format!("http://{}/gql", addr));
+        let service = StartggService::new(replicants, bundle_config, token_store, oauth_server)
+            .with_api_client(api_client);
+
+        let index = service
+            .build_recent_participants_index("tok")
+            .await
+            .unwrap();
+        assert_eq!(index.len(), 24);
+        assert!(
+            max_in_flight.load(Ordering::SeqCst) <= PAGE_FETCH_CONCURRENCY,
+            "peak in-flight enrich requests {} exceeded {}",
+            max_in_flight.load(Ordering::SeqCst),
+            PAGE_FETCH_CONCURRENCY
+        );
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
