@@ -27,8 +27,6 @@ const SCHEMA_PACK_REGISTRY: &str = include_str!("../../schemas/packRegistry.json
 const SCHEMA_PACKS_CONFIG: &str = include_str!("../../schemas/packsConfig.json");
 const SCHEMA_PLAYERS: &str = include_str!("../../schemas/players.json");
 const SCHEMA_SCOREBOARD: &str = include_str!("../../schemas/scoreboard.json");
-const SCHEMA_STARTGG_PARTICIPANT_ENTRANT_MAP: &str =
-    include_str!("../../schemas/startggParticipantEntrantMap.json");
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ReplicantUpdateEvent {
@@ -147,14 +145,6 @@ fn build_replicant_specs(bundle_config: &BundleConfig) -> Result<Vec<ReplicantSp
             name: "packsConfig",
             default_value: packs_config_default,
             persistent: false,
-        },
-        ReplicantSpec {
-            name: "startggParticipantEntrantMap",
-            default_value: extract_schema_default(
-                "startggParticipantEntrantMap",
-                SCHEMA_STARTGG_PARTICIPANT_ENTRANT_MAP,
-            )?,
-            persistent: true,
         },
         ReplicantSpec {
             name: "challongeParticipantsMap",
@@ -632,12 +622,12 @@ mod tests {
     }
 
     #[test]
-    fn initializes_all_15_replicants_with_schema_defaults() {
+    fn initializes_all_14_replicants_with_schema_defaults() {
         let dir = create_temp_replicants_dir("defaults");
         let store = ReplicantStore::new(dir.clone(), &BundleConfig::default()).unwrap();
 
         let public = store.get_all_public();
-        assert_eq!(public.len(), 14);
+        assert_eq!(public.len(), 13);
         assert!(!public.contains_key("integration_tokens"));
         assert_eq!(store.get("integration_tokens"), Some(json!({})));
         assert_eq!(public.get("players"), Some(&json!({})));
@@ -745,7 +735,7 @@ mod tests {
 
         for idx in 0..80 {
             store
-                .mutate("startggParticipantEntrantMap", |val| {
+                .mutate("challongeParticipantsMap", |val| {
                     if let Some(obj) = val.as_object_mut() {
                         obj.insert(format!("p_{}", idx), json!(format!("e_{}", idx)));
                     }
@@ -758,7 +748,7 @@ mod tests {
             let store_clone = store.clone();
             handles.push(tokio::spawn(async move {
                 store_clone
-                    .mutate("startggParticipantEntrantMap", |val| {
+                    .mutate("challongeParticipantsMap", |val| {
                         if let Some(obj) = val.as_object_mut() {
                             obj.insert(format!("p_{}", idx), json!(format!("e_{}", idx)));
                         }
@@ -771,7 +761,7 @@ mod tests {
         }
 
         store
-            .mutate("startggParticipantEntrantMap", |val| {
+            .mutate("challongeParticipantsMap", |val| {
                 if let Some(obj) = val.as_object_mut() {
                     obj.insert("final".to_string(), json!("ok"));
                 }
@@ -779,7 +769,7 @@ mod tests {
             .unwrap();
 
         let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(3);
-        let file_path = dir.join("startggParticipantEntrantMap.json");
+        let file_path = dir.join("challongeParticipantsMap.json");
         loop {
             if let Ok(raw) = fs::read_to_string(&file_path) {
                 if let Ok(parsed) = serde_json::from_str::<Value>(&raw) {
