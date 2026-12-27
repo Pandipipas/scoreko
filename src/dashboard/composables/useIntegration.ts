@@ -96,11 +96,14 @@ export function useIntegration(options: UseIntegrationOptions) {
   const connectionError = ref('');
   const selectedTournamentSlug = ref('');
   const tournamentInput = ref('');
+  let recentTournamentsSeq = 0;
 
   watch(hasTokenConfigured, (configured) => {
+    recentTournamentsSeq += 1;
     hasValidatedToken.value = false;
     connectionError.value = '';
     if (!configured) {
+      loadingTournaments.value = false;
       recentTournaments.value = [];
       selectedTournamentSlug.value = '';
       tournamentInput.value = '';
@@ -150,6 +153,7 @@ export function useIntegration(options: UseIntegrationOptions) {
       return false;
     }
 
+    const seq = ++recentTournamentsSeq;
     tournamentsError.value = '';
     connectionError.value = '';
     loadingTournaments.value = true;
@@ -158,6 +162,9 @@ export function useIntegration(options: UseIntegrationOptions) {
         `${messagePrefix}:fetchRecentTournaments`,
         {},
       );
+      if (isDisposed || seq !== recentTournamentsSeq || !hasTokenConfigured.value) {
+        return false;
+      }
       hasValidatedToken.value = true;
       recentTournaments.value = tournaments;
       if (!tournaments.length) {
@@ -165,6 +172,9 @@ export function useIntegration(options: UseIntegrationOptions) {
       }
       return true;
     } catch (error) {
+      if (isDisposed || seq !== recentTournamentsSeq || !hasTokenConfigured.value) {
+        return false;
+      }
       hasValidatedToken.value = false;
       const message = getErrorMessage(error, t('integrationLoadTournamentsFailed'));
       const resolved401 = typeof on401Message === 'function' ? on401Message() : on401Message;
@@ -179,7 +189,9 @@ export function useIntegration(options: UseIntegrationOptions) {
       recentTournaments.value = [];
       return false;
     } finally {
-      loadingTournaments.value = false;
+      if (seq === recentTournamentsSeq) {
+        loadingTournaments.value = false;
+      }
     }
   };
   const players = ref<ImportedPlayer[]>([]);
@@ -442,6 +454,14 @@ export function useIntegration(options: UseIntegrationOptions) {
   ): Promise<boolean> => {
     try {
       await appBridge.sendMessage(`${messagePrefix}:setManualToken`, { token: manualToken });
+      if (!manualToken.trim()) {
+        recentTournamentsSeq += 1;
+        hasValidatedToken.value = false;
+        loadingTournaments.value = false;
+        recentTournaments.value = [];
+        tournamentsError.value = '';
+        connectionError.value = '';
+      }
       if (!options?.silent) {
         notifySuccess(t('integrationTokenSavedProvider', { provider: providerLabel }));
       }
