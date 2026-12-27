@@ -12,14 +12,25 @@ const signingEnvVars = [
   'TAURI_PRIVATE_KEY_PATH',
 ];
 
+const rawArgs = process.argv.slice(2);
+const allowUnsigned = rawArgs.includes('--allow-unsigned');
+const passthroughArgs = rawArgs.filter((arg) => arg !== '--allow-unsigned');
+
 const hasSigningKey = signingEnvVars.some(
   (name) => typeof process.env[name] === 'string' && process.env[name].trim().length > 0,
 );
 
 const childEnv = { ...process.env };
-const cliArgs = ['@tauri-apps/cli', 'build', ...process.argv.slice(2)];
+const cliArgs = ['@tauri-apps/cli', 'build', ...passthroughArgs];
 
 if (!hasSigningKey) {
+  if (!allowUnsigned) {
+    console.error(
+      'TAURI_SIGNING_PRIVATE_KEY is not configured. Set a signing key or pass --allow-unsigned for a local unsigned build.',
+    );
+    process.exit(1);
+  }
+
   for (const name of [
     ...signingEnvVars,
     'TAURI_SIGNING_PRIVATE_KEY_PASSWORD',
@@ -29,7 +40,7 @@ if (!hasSigningKey) {
   }
 
   const msg =
-    'TAURI_SIGNING_PRIVATE_KEY is not configured; building unsigned artifacts (updater artifacts disabled).';
+    'TAURI_SIGNING_PRIVATE_KEY is not configured; building unsigned artifacts (--allow-unsigned).';
   console.log(process.env.GITHUB_ACTIONS === 'true' ? `::warning::${msg}` : `note: ${msg}`);
   cliArgs.push('--config', unsignedConfigRel, '--no-sign');
 }
