@@ -98,7 +98,9 @@ describe('players', () => {
     expect(entries[0]![0]).not.toBe('Alex');
     expect(entries[1]![0]).not.toBe('Alex');
     expect(entries[0]![0]).not.toBe(entries[1]![0]);
-    expect(entries.map(([, p]) => ({ gamertag: p.gamertag, team: p.team, country: p.country }))).toEqual([
+    expect(
+      entries.map(([, p]) => ({ gamertag: p.gamertag, team: p.team, country: p.country })),
+    ).toEqual([
       { gamertag: 'Alex', team: 'TeamA', country: 'US' },
       { gamertag: 'Alex', team: 'TeamB', country: 'JP' },
     ]);
