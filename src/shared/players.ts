@@ -247,8 +247,8 @@ export const parsePlayersCsv = (
     throw new Error('CSV header must include a Gamertag column');
   }
 
-  const idxId = colIndex(['id'], 0);
-  const idxGamertag = colIndex(['gamertag'], 1);
+  const idxId = colIndex(['id'], -1);
+  const idxGamertag = colIndex(['gamertag'], -1);
   const idxName = colIndex(['name', 'realname'], -1);
   const idxTeam = colIndex(['team', 'tag', 'sponsor'], -1);
   const idxCountry = colIndex(['country', 'countrycode'], -1);
