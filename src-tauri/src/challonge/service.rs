@@ -122,7 +122,8 @@ impl ChallongeService {
                     .map_err(|e| anyhow!(e))?;
 
                 let mut tournaments = parse_recent_tournaments(&raw);
-                tournaments.sort_by_key(|a| std::cmp::Reverse(a.start_at.unwrap_or(0)));
+                tournaments
+                    .sort_by_key(|a| std::cmp::Reverse(a.start_at.or(a.end_at).unwrap_or(0)));
                 tournaments.truncate(RECENT_TOURNAMENTS_LIMIT);
                 Ok(tournaments)
             })
@@ -2167,6 +2168,71 @@ mod tests {
             assert_eq!(entries[0]["score_set"], "0");
             assert_eq!(entries[1]["score_set"], "-1");
         }
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn fetch_recent_tournaments_sorts_iso_dates_newest_first_and_keeps_top_20() {
+        let mut raw_tournaments = Vec::new();
+        for idx in 1..=25 {
+            let day = format!("{:02}", idx);
+            let mut attrs = json!({
+                "name": format!("Cup {}", idx),
+                "url": format!("cup_{}", idx),
+                "timestamps": {
+                    "created_at": format!("2026-01-{}T12:00:00Z", day)
+                }
+            });
+            if idx % 2 == 0 {
+                attrs["timestamps"]["started_at"] = json!(format!("2026-01-{}T18:00:00Z", day));
+            }
+            raw_tournaments.push(json!({
+                "id": idx.to_string(),
+                "type": "tournament",
+                "attributes": attrs
+            }));
+        }
+
+        let payload = json!({ "data": raw_tournaments });
+        let app = Router::new().route(
+            "/v2.1/tournaments.json",
+            get(move || {
+                let body = payload.clone();
+                async move { Json(body) }
+            }),
+        );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let api_client = ChallongeApiClient::new().with_endpoints(
+            format!("http://{}/v2.1", addr),
+            format!("http://{}/v1", addr),
+        );
+        let temp_dir =
+            std::env::temp_dir().join(format!("scoreko_challonge_recent_{}", std::process::id()));
+        let bundle_config = Arc::new(BundleConfig::default());
+        let replicants = Arc::new(ReplicantStore::new(temp_dir.clone(), &bundle_config).unwrap());
+        let token_store = Arc::new(TokenStore::new(
+            replicants.clone(),
+            temp_dir.join("key.txt"),
+        ));
+        let oauth_server = Arc::new(OAuthServer::default_challonge(9090));
+        let service = ChallongeService::new(replicants, bundle_config, token_store, oauth_server)
+            .with_api_client(api_client);
+
+        let recent = service
+            .fetch_recent_tournaments("header.payload.sig")
+            .await
+            .unwrap();
+        assert_eq!(recent.len(), RECENT_TOURNAMENTS_LIMIT);
+        assert_eq!(recent[0].slug, "cup_25");
+        assert_eq!(recent[1].slug, "cup_24");
+        assert_eq!(recent[19].slug, "cup_6");
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
