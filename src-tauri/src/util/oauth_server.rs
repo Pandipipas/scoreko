@@ -444,6 +444,37 @@ impl OAuthServer {
         })
     }
 
+    pub fn resolve_session_status<E>(
+        &self,
+        session_id: &str,
+        persist_token: impl FnOnce(&str) -> Result<(), E>,
+    ) -> Option<Result<OAuthSessionStatus, E>> {
+        let mut inner = self.inner.lock();
+        Self::cleanup_locked(&mut inner);
+
+        let session = inner.sessions.get_mut(session_id)?;
+        if session.status == OAuthSessionState::Completed {
+            if let Some(token) = session.token.as_deref() {
+                if let Err(err) = persist_token(token) {
+                    return Some(Err(err));
+                }
+                session.token = None;
+            }
+        }
+
+        let error = if session.status == OAuthSessionState::Error {
+            session.error.clone()
+        } else {
+            None
+        };
+
+        Some(Ok(OAuthSessionStatus {
+            status: session.status,
+            token: None,
+            error,
+        }))
+    }
+
     pub fn handle_callback(&self, query: &OAuthCallbackQuery, client_ip: &str) -> Response {
         let (session_id, code, callback_url, config, exchange_fn) = {
             let mut inner = self.inner.lock();
@@ -732,5 +763,61 @@ mod tests {
         let status = server.get_session_status(&created.session_id).unwrap();
         assert_eq!(status.status, OAuthSessionState::Completed);
         assert_eq!(status.token.as_deref(), Some("tok_code1"));
+    }
+
+    #[tokio::test]
+    async fn resolve_session_status_keeps_token_when_persistence_fails() {
+        let server = OAuthServer::new(OAuthServerOptions {
+            provider: "start.gg".to_string(),
+            callback_path: STARTGG_OAUTH_CALLBACK_PATH.to_string(),
+            authorize_endpoint: STARTGG_OAUTH_AUTHORIZE_ENDPOINT.to_string(),
+            scope: STARTGG_OAUTH_SCOPES.to_string(),
+            session_ttl_ms: 60_000,
+            base_url: None,
+            port: 9090,
+            exchange_token: Arc::new(|code, _redirect, _cfg| {
+                Box::pin(async move { Ok(format!("tok_{}", code)) })
+            }),
+        });
+
+        let created = server.create_session(OAuthConfig {
+            client_id: "cid".to_string(),
+            client_secret: None,
+        });
+        let state = Url::parse(&created.auth_url)
+            .unwrap()
+            .query_pairs()
+            .find(|(k, _)| k == "state")
+            .map(|(_, v)| v.to_string())
+            .unwrap();
+
+        let res = server.handle_callback(
+            &OAuthCallbackQuery {
+                state: Some(state),
+                code: Some("persist_fail".to_string()),
+                error: None,
+            },
+            "127.0.0.1",
+        );
+        assert_eq!(res.status(), StatusCode::OK);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+
+        let failed = server
+            .resolve_session_status(&created.session_id, |_tok| Err("disk full"))
+            .unwrap();
+        assert_eq!(failed, Err("disk full"));
+
+        // retry must still receive the token rather than reporting completed without saving
+        let mut persisted = None;
+        let succeeded = server
+            .resolve_session_status(&created.session_id, |tok| -> Result<(), &'static str> {
+                persisted = Some(tok.to_string());
+                Ok(())
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(succeeded.status, OAuthSessionState::Completed);
+        assert_eq!(succeeded.token, None);
+        assert_eq!(persisted.as_deref(), Some("tok_persist_fail"));
     }
 }

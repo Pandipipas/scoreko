@@ -2178,3 +2178,213 @@ async fn challonge_fetch_players_auto_enriches_exact_startgg_matches() {
     startgg_handle.abort();
     let _ = std::fs::remove_dir_all(&temp_root);
 }
+
+#[tokio::test]
+async fn startgg_oauth_clears_request_cache_and_keeps_token_on_save_error() {
+    use scoreko_lib::startgg::api::StartggApiClient;
+    use scoreko_lib::startgg::service::StartggService;
+    use std::time::Duration;
+    use url::Url;
+
+    let mock_startgg = Router::new()
+        .route(
+            "/oauth/startgg/client-id",
+            get(|| async { Json(json!({ "clientId": "proxy_client_123" })) }),
+        )
+        .route(
+            "/oauth/startgg/token",
+            post(|Json(body): Json<Value>| async move {
+                let code = body.get("code").and_then(Value::as_str).unwrap_or("");
+                Json(json!({ "access_token": format!("tok_{}", code) }))
+            }),
+        )
+        .route(
+            "/gql/alpha",
+            post(
+                |headers: axum::http::HeaderMap, Json(_body): Json<Value>| async move {
+                    let auth = headers
+                        .get(axum::http::header::AUTHORIZATION)
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("");
+                    let slug = if auth.contains("tok_account_b") {
+                        "tournament/account-b"
+                    } else {
+                        "tournament/account-a"
+                    };
+                    Json(json!({
+                        "data": {
+                            "currentUser": {
+                                "tournaments": {
+                                    "nodes": [
+                                        {
+                                            "id": 1,
+                                            "name": slug,
+                                            "slug": slug,
+                                            "startAt": 1700000000,
+                                            "endAt": 1700003600
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }))
+                },
+            ),
+        );
+
+    let mock_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mock_addr = mock_listener.local_addr().unwrap();
+    let mock_handle = tokio::spawn(async move {
+        let _ = axum::serve(mock_listener, mock_startgg).await;
+    });
+    let mock_base = format!("http://{}", mock_addr);
+
+    // 1) Switching start.gg accounts via OAuth clears the startgg: request cache
+    let (mut state, temp_root) = create_test_state("startgg_oauth_cache");
+    let api_client = StartggApiClient::new()
+        .with_endpoint(format!("{}/gql/alpha", mock_base))
+        .with_backoff_scale(0.01);
+    state.startgg_service = Arc::new(
+        StartggService::new(
+            state.replicants.clone(),
+            state.bundle_config.clone(),
+            state.token_store.clone(),
+            state.startgg_oauth.clone(),
+        )
+        .with_api_client(api_client)
+        .with_proxy_base_url(mock_base.clone()),
+    );
+    let app = build_router(state.clone());
+
+    let complete_oauth = |app: Router, code: String| async move {
+        let create_sess = call_rpc(&app, "startgg:createOAuthSession", json!({})).await;
+        assert!(create_sess.ok);
+        let sess_data = create_sess.data.unwrap();
+        let session_id = sess_data
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .unwrap()
+            .to_string();
+        let auth_url = sess_data.get("authUrl").and_then(Value::as_str).unwrap();
+        let state_param = Url::parse(auth_url)
+            .unwrap()
+            .query_pairs()
+            .find(|(k, _)| k == "state")
+            .map(|(_, v)| v.to_string())
+            .unwrap();
+
+        let cb_req = Request::builder()
+            .uri(format!(
+                "/startgg/callback?state={}&code={}",
+                state_param, code
+            ))
+            .body(Body::empty())
+            .unwrap();
+        let cb_res = app.clone().oneshot(cb_req).await.unwrap();
+        assert_eq!(cb_res.status(), StatusCode::OK);
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        session_id
+    };
+
+    let sess_a = complete_oauth(app.clone(), "account_a".to_string()).await;
+    let status_a = call_rpc(
+        &app,
+        "startgg:getOAuthSessionStatus",
+        json!({ "sessionId": sess_a }),
+    )
+    .await;
+    assert!(status_a.ok);
+    assert_eq!(
+        status_a.data.as_ref().and_then(|d| d.get("status")),
+        Some(&json!("completed"))
+    );
+
+    let tourneys_a = call_rpc(&app, "startgg:fetchRecentTournaments", json!({})).await;
+    assert!(tourneys_a.ok);
+    assert_eq!(
+        tourneys_a.data.unwrap()[0].get("slug"),
+        Some(&json!("tournament/account-a"))
+    );
+
+    let sess_b = complete_oauth(app.clone(), "account_b".to_string()).await;
+    let status_b = call_rpc(
+        &app,
+        "startgg:getOAuthSessionStatus",
+        json!({ "sessionId": sess_b }),
+    )
+    .await;
+    assert!(status_b.ok);
+    assert_eq!(
+        status_b.data.as_ref().and_then(|d| d.get("status")),
+        Some(&json!("completed"))
+    );
+
+    let tourneys_b = call_rpc(&app, "startgg:fetchRecentTournaments", json!({})).await;
+    assert!(tourneys_b.ok);
+    assert_eq!(
+        tourneys_b.data.unwrap()[0].get("slug"),
+        Some(&json!("tournament/account-b"))
+    );
+
+    // 2) If TokenStore::set_token fails, the token stays in the OAuth session and retries don't falsely succeed
+    let (mut fail_state, fail_root) = create_test_state("startgg_oauth_save_fail");
+    let key_path = fail_state.paths.encryption_key_path.clone();
+    std::fs::create_dir_all(key_path.parent().unwrap()).unwrap();
+    std::fs::write(&key_path, "corrupt-not-hex").unwrap();
+
+    let fail_api = StartggApiClient::new()
+        .with_endpoint(format!("{}/gql/alpha", mock_base))
+        .with_backoff_scale(0.01);
+    fail_state.startgg_service = Arc::new(
+        StartggService::new(
+            fail_state.replicants.clone(),
+            fail_state.bundle_config.clone(),
+            fail_state.token_store.clone(),
+            fail_state.startgg_oauth.clone(),
+        )
+        .with_api_client(fail_api)
+        .with_proxy_base_url(mock_base),
+    );
+    let fail_app = build_router(fail_state.clone());
+
+    let sess_fail = complete_oauth(fail_app.clone(), "retry_me".to_string()).await;
+    let first_poll = call_rpc(
+        &fail_app,
+        "startgg:getOAuthSessionStatus",
+        json!({ "sessionId": sess_fail }),
+    )
+    .await;
+    assert!(!first_poll.ok);
+    assert!(fail_state.token_store.get_token("startgg").is_none());
+
+    let second_poll = call_rpc(
+        &fail_app,
+        "startgg:getOAuthSessionStatus",
+        json!({ "sessionId": sess_fail }),
+    )
+    .await;
+    assert!(!second_poll.ok);
+    assert!(fail_state.token_store.get_token("startgg").is_none());
+
+    // once the key file issue is resolved, polling again saves the retained token
+    std::fs::remove_file(&key_path).unwrap();
+    let third_poll = call_rpc(
+        &fail_app,
+        "startgg:getOAuthSessionStatus",
+        json!({ "sessionId": sess_fail }),
+    )
+    .await;
+    assert!(third_poll.ok);
+    assert_eq!(
+        third_poll.data.as_ref().and_then(|d| d.get("status")),
+        Some(&json!("completed"))
+    );
+    assert_eq!(
+        fail_state.token_store.get_token("startgg").as_deref(),
+        Some("tok_retry_me")
+    );
+
+    mock_handle.abort();
+    let _ = std::fs::remove_dir_all(&temp_root);
+    let _ = std::fs::remove_dir_all(&fail_root);
+}

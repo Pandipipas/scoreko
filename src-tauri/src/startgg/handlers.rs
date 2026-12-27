@@ -70,12 +70,16 @@ pub fn handle_get_oauth_session_status(
     service: &StartggService,
     params: &Value,
 ) -> Result<Value, String> {
-    get_oauth_session_status_response(
+    let response = get_oauth_session_status_response(
         &service.oauth_server,
         &service.token_store,
         "startgg",
         params,
-    )
+    )?;
+    if response.get("status").and_then(Value::as_str) == Some("completed") {
+        service.request_cache.invalidate("startgg:");
+    }
+    Ok(response)
 }
 
 pub async fn handle_fetch_recent_tournaments(service: &StartggService) -> Result<Value, String> {
