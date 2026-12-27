@@ -67,19 +67,22 @@ pub fn backup_corrupt_file(file_path: &Path) -> Result<PathBuf> {
     Ok(backup_path)
 }
 
+pub(crate) fn temp_sibling_path(file_path: &Path) -> PathBuf {
+    let seq = TMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let file_name = file_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file.tmp");
+    file_path.with_file_name(format!(".{}.{}.{}.tmp", file_name, std::process::id(), seq))
+}
+
 pub fn write_atomic(file_path: &Path, data: &[u8]) -> Result<()> {
     if let Some(parent) = file_path.parent() {
         fs::create_dir_all(parent)
             .with_context(|| format!("Failed to create directory at {}", parent.display()))?;
     }
 
-    let seq = TMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let file_name = file_path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("file.tmp");
-    let tmp_path =
-        file_path.with_file_name(format!(".{}.{}.{}.tmp", file_name, std::process::id(), seq));
+    let tmp_path = temp_sibling_path(file_path);
 
     if let Err(err) = fs::write(&tmp_path, data) {
         let _ = fs::remove_file(&tmp_path);
@@ -101,7 +104,7 @@ pub fn write_atomic(file_path: &Path, data: &[u8]) -> Result<()> {
 }
 
 #[cfg(windows)]
-fn replace_file(tmp_path: &Path, dst_path: &Path) -> std::io::Result<()> {
+pub(crate) fn replace_file(tmp_path: &Path, dst_path: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{
         MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
@@ -134,7 +137,7 @@ fn replace_file(tmp_path: &Path, dst_path: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(not(windows))]
-fn replace_file(tmp_path: &Path, dst_path: &Path) -> std::io::Result<()> {
+pub(crate) fn replace_file(tmp_path: &Path, dst_path: &Path) -> std::io::Result<()> {
     fs::rename(tmp_path, dst_path)
 }
 
