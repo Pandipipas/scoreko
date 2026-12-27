@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::anyhow;
@@ -25,6 +25,39 @@ use crate::replicants::ReplicantStore;
 use crate::util::cache::RequestCache;
 use crate::util::oauth_server::OAuthServer;
 use crate::util::token_store::TokenStore;
+
+const MAX_PARTICIPANTS_MAP_ENTRIES: usize = 500;
+
+fn save_participants_to_map(replicants: &ReplicantStore, players: &[ImportedPlayer]) {
+    if players.is_empty() {
+        return;
+    }
+
+    let current_ids: HashSet<&str> = players.iter().map(|p| p.id.as_str()).collect();
+    let _ = replicants.mutate("challongeParticipantsMap", |val| {
+        let Some(obj) = val.as_object_mut() else {
+            return;
+        };
+        for p in players {
+            if let Ok(p_val) = serde_json::to_value(p) {
+                obj.insert(p.id.clone(), p_val);
+            }
+        }
+        if obj.len() > MAX_PARTICIPANTS_MAP_ENTRIES {
+            let overflow = obj.len() - MAX_PARTICIPANTS_MAP_ENTRIES;
+            // Challonge participant IDs increase over time, so dropping the lowest numeric IDs trims oldest tournaments first.
+            let mut stale_keys: Vec<(u64, String)> = obj
+                .keys()
+                .filter(|k| !current_ids.contains(k.as_str()))
+                .map(|k| (k.parse::<u64>().unwrap_or(0), k.clone()))
+                .collect();
+            stale_keys.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+            for (_, key) in stale_keys.into_iter().take(overflow) {
+                obj.remove(&key);
+            }
+        }
+    });
+}
 
 pub struct ChallongeService {
     pub replicants: Arc<ReplicantStore>,
@@ -122,7 +155,8 @@ impl ChallongeService {
                     .map_err(|e| anyhow!(e))?;
 
                 let mut tournaments = parse_recent_tournaments(&raw);
-                tournaments.sort_by_key(|a| std::cmp::Reverse(a.start_at.unwrap_or(0)));
+                tournaments
+                    .sort_by_key(|a| std::cmp::Reverse(a.start_at.or(a.end_at).unwrap_or(0)));
                 tournaments.truncate(RECENT_TOURNAMENTS_LIMIT);
                 Ok(tournaments)
             })
@@ -154,17 +188,7 @@ impl ChallongeService {
                 {
                     Ok(raw) => {
                         let players = parse_imported_players(&raw);
-                        if !players.is_empty() {
-                            let _ = replicants.mutate("challongeParticipantsMap", |val| {
-                                if let Some(obj) = val.as_object_mut() {
-                                    for p in &players {
-                                        if let Ok(p_val) = serde_json::to_value(p) {
-                                            obj.insert(p.id.clone(), p_val);
-                                        }
-                                    }
-                                }
-                            });
-                        }
+                        save_participants_to_map(&replicants, &players);
                         Ok(players)
                     }
                     Err(err) => Err(anyhow!(err)),
@@ -176,41 +200,36 @@ impl ChallongeService {
 
     pub async fn fetch_matches(&self, slug: &str, token: &str) -> Result<Vec<BracketSet>, String> {
         let cache_key = format!("challonge:matches:{}", slug);
-        let api_client = self.api_client.clone();
-        let slug_owned = slug.to_string();
-        let token_owned = token.to_string();
-        let replicants = self.replicants.clone();
 
         self.request_cache
-            .wrap(&cache_key, 30 * 1000, move || async move {
-                let encoded_slug = encode_uri_component(&slug_owned);
+            .wrap(&cache_key, 30 * 1000, || async {
+                let encoded_slug = encode_uri_component(slug);
                 let matches_path = format!("/tournaments/{}/matches.json", encoded_slug);
-                let participants_path = format!("/tournaments/{}/participants.json", encoded_slug);
-                let stations_path = format!("/tournaments/{}/stations.json", encoded_slug);
 
                 let (matches_res, participants_res, stations_res) = tokio::join!(
-                    api_client.request_challonge(&matches_path, &token_owned, "GET", None),
-                    api_client.request_challonge(&participants_path, &token_owned, "GET", None),
-                    api_client.request_challonge_v2(&stations_path, &token_owned, "GET", None),
+                    self.api_client
+                        .request_challonge(&matches_path, token, "GET", None),
+                    self.fetch_tournament_players(slug, token),
+                    self.fetch_stations(slug, token),
                 );
 
                 let raw_matches = matches_res.map_err(|e| anyhow!(e))?;
 
                 let players = match participants_res {
-                    Ok(raw_participants) => parse_imported_players(&raw_participants),
+                    Ok(players) => players,
                     Err(err_msg) => {
                         warn!(
                             "Failed to fetch participants for '{}': {}. Using cached data.",
-                            slug_owned, err_msg
+                            slug, err_msg
                         );
                         Vec::new()
                     }
                 };
 
                 let stations = match stations_res {
-                    Ok(raw_stations) => parse_stations(&raw_stations),
+                    Ok(stations) => stations,
                     Err(err_msg) => {
-                        warn!("Failed to fetch stations for '{}': {}", slug_owned, err_msg);
+                        warn!("Failed to fetch stations for '{}': {}", slug, err_msg);
                         Vec::new()
                     }
                 };
@@ -224,34 +243,33 @@ impl ChallongeService {
                     }
                 }
 
-                if !players.is_empty() {
-                    let _ = replicants.mutate("challongeParticipantsMap", |val| {
-                        if let Some(obj) = val.as_object_mut() {
-                            for p in &players {
-                                if let Ok(p_val) = serde_json::to_value(p) {
-                                    obj.insert(p.id.clone(), p_val);
-                                }
-                            }
-                        }
-                    });
-                }
+                let mut players_map: HashMap<String, String> =
+                    players.into_iter().map(|p| (p.id, p.gamertag)).collect();
 
-                let mut players_map: HashMap<String, String> = HashMap::new();
-                if let Some(rep_obj) = replicants
-                    .get("challongeParticipantsMap")
-                    .and_then(|v| v.as_object().cloned())
-                {
-                    for (id, p_data) in rep_obj {
-                        if let Some(gt) = p_data.get("gamertag").and_then(Value::as_str) {
-                            players_map.insert(id, gt.to_string());
+                let mut parsed_matches = parse_matches(&raw_matches);
+                let has_unresolved_player = parsed_matches.iter().any(|m| {
+                    m.player1
+                        .as_ref()
+                        .is_some_and(|p| !players_map.contains_key(&p.id))
+                        || m.player2
+                            .as_ref()
+                            .is_some_and(|p| !players_map.contains_key(&p.id))
+                });
+
+                if has_unresolved_player {
+                    if let Some(rep_obj) = self
+                        .replicants
+                        .get("challongeParticipantsMap")
+                        .and_then(|v| v.as_object().cloned())
+                    {
+                        for (id, p_data) in rep_obj {
+                            if let Some(gt) = p_data.get("gamertag").and_then(Value::as_str) {
+                                players_map.entry(id).or_insert_with(|| gt.to_string());
+                            }
                         }
                     }
                 }
-                for p in &players {
-                    players_map.insert(p.id.clone(), p.gamertag.clone());
-                }
 
-                let mut parsed_matches = parse_matches(&raw_matches);
                 for m in &mut parsed_matches {
                     if let Some(ref mut p1) = m.player1 {
                         if let Some(gt) = players_map.get(&p1.id) {
@@ -581,7 +599,7 @@ impl ChallongeService {
         let token_owned = token.to_string();
 
         self.request_cache
-            .wrap(&cache_key, 30 * 1000, move || async move {
+            .wrap(&cache_key, 5 * 60 * 1000, move || async move {
                 let path = format!("/tournaments/{}.json", encode_uri_component(&slug_owned));
                 let raw = api_client
                     .request_challonge(&path, &token_owned, "GET", None)
@@ -1042,7 +1060,7 @@ impl ChallongeService {
         let token_owned = token.to_string();
 
         self.request_cache
-            .wrap(&cache_key, 30 * 1000, move || async move {
+            .wrap(&cache_key, 5 * 60 * 1000, move || async move {
                 let path = format!(
                     "/tournaments/{}/stations.json",
                     encode_uri_component(&slug_owned)
@@ -2167,6 +2185,264 @@ mod tests {
             assert_eq!(entries[0]["score_set"], "0");
             assert_eq!(entries[1]["score_set"], "-1");
         }
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn fetch_recent_tournaments_sorts_iso_dates_newest_first_and_keeps_top_20() {
+        let mut raw_tournaments = Vec::new();
+        for idx in 1..=25 {
+            let day = format!("{:02}", idx);
+            let mut attrs = json!({
+                "name": format!("Cup {}", idx),
+                "url": format!("cup_{}", idx),
+                "timestamps": {
+                    "created_at": format!("2026-01-{}T12:00:00Z", day)
+                }
+            });
+            if idx % 2 == 0 {
+                attrs["timestamps"]["started_at"] = json!(format!("2026-01-{}T18:00:00Z", day));
+            }
+            raw_tournaments.push(json!({
+                "id": idx.to_string(),
+                "type": "tournament",
+                "attributes": attrs
+            }));
+        }
+
+        let payload = json!({ "data": raw_tournaments });
+        let app = Router::new().route(
+            "/v2.1/tournaments.json",
+            get(move || {
+                let body = payload.clone();
+                async move { Json(body) }
+            }),
+        );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let api_client = ChallongeApiClient::new().with_endpoints(
+            format!("http://{}/v2.1", addr),
+            format!("http://{}/v1", addr),
+        );
+        let temp_dir =
+            std::env::temp_dir().join(format!("scoreko_challonge_recent_{}", std::process::id()));
+        let bundle_config = Arc::new(BundleConfig::default());
+        let replicants = Arc::new(ReplicantStore::new(temp_dir.clone(), &bundle_config).unwrap());
+        let token_store = Arc::new(TokenStore::new(
+            replicants.clone(),
+            temp_dir.join("key.txt"),
+        ));
+        let oauth_server = Arc::new(OAuthServer::default_challonge(9090));
+        let service = ChallongeService::new(replicants, bundle_config, token_store, oauth_server)
+            .with_api_client(api_client);
+
+        let recent = service
+            .fetch_recent_tournaments("header.payload.sig")
+            .await
+            .unwrap();
+        assert_eq!(recent.len(), RECENT_TOURNAMENTS_LIMIT);
+        assert_eq!(recent[0].slug, "cup_25");
+        assert_eq!(recent[1].slug, "cup_24");
+        assert_eq!(recent[19].slug, "cup_6");
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn fetch_matches_reuses_cached_participants_and_stations_across_polls() {
+        let matches_hits = Arc::new(AtomicUsize::new(0));
+        let participants_hits = Arc::new(AtomicUsize::new(0));
+        let stations_hits = Arc::new(AtomicUsize::new(0));
+
+        let m_hits = matches_hits.clone();
+        let p_hits = participants_hits.clone();
+        let s_hits = stations_hits.clone();
+
+        let app = Router::new()
+            .route(
+                "/v2.1/tournaments/cup/matches.json",
+                get(move || {
+                    let hits = m_hits.clone();
+                    async move {
+                        hits.fetch_add(1, Ordering::SeqCst);
+                        Json(json!({
+                            "data": [
+                                {
+                                    "id": "9001",
+                                    "type": "match",
+                                    "attributes": {
+                                        "state": "open",
+                                        "round": 1,
+                                        "points_by_participant": [
+                                            { "participant_id": 501, "scores": [] },
+                                            { "participant_id": 502, "scores": [] }
+                                        ]
+                                    }
+                                }
+                            ]
+                        }))
+                    }
+                }),
+            )
+            .route(
+                "/v2.1/tournaments/cup/participants.json",
+                get(move || {
+                    let hits = p_hits.clone();
+                    async move {
+                        hits.fetch_add(1, Ordering::SeqCst);
+                        Json(json!({
+                            "data": [
+                                { "id": "501", "attributes": { "name": "Daigo" } },
+                                { "id": "502", "attributes": { "name": "Tokido" } }
+                            ]
+                        }))
+                    }
+                }),
+            )
+            .route(
+                "/v2.1/tournaments/cup/stations.json",
+                get(move || {
+                    let hits = s_hits.clone();
+                    async move {
+                        hits.fetch_add(1, Ordering::SeqCst);
+                        Json(json!({
+                            "data": [
+                                {
+                                    "id": "10",
+                                    "type": "station",
+                                    "attributes": { "name": "Stream 1", "match_id": 9001 }
+                                }
+                            ]
+                        }))
+                    }
+                }),
+            );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let api_client = ChallongeApiClient::new().with_endpoints(
+            format!("http://{}/v2.1", addr),
+            format!("http://{}/v1", addr),
+        );
+        let temp_dir =
+            std::env::temp_dir().join(format!("scoreko_challonge_poll_{}", std::process::id()));
+        let bundle_config = Arc::new(BundleConfig::default());
+        let replicants = Arc::new(ReplicantStore::new(temp_dir.clone(), &bundle_config).unwrap());
+        let token_store = Arc::new(TokenStore::new(
+            replicants.clone(),
+            temp_dir.join("key.txt"),
+        ));
+        let oauth_server = Arc::new(OAuthServer::default_challonge(9090));
+        let service = ChallongeService::new(replicants, bundle_config, token_store, oauth_server)
+            .with_api_client(api_client);
+
+        let first = service
+            .fetch_matches("cup", "header.payload.sig")
+            .await
+            .unwrap();
+        assert_eq!(first[0].player1.as_ref().unwrap().gamertag, "Daigo");
+        assert_eq!(first[0].station_name.as_deref(), Some("Stream 1"));
+
+        let stations = service
+            .fetch_stations("cup", "header.payload.sig")
+            .await
+            .unwrap();
+        assert_eq!(stations.len(), 1);
+        assert_eq!(stations_hits.load(Ordering::SeqCst), 1);
+
+        service
+            .request_cache
+            .invalidate_exact("challonge:matches:cup");
+        let second = service
+            .fetch_matches("cup", "header.payload.sig")
+            .await
+            .unwrap();
+        assert_eq!(second[0].player1.as_ref().unwrap().gamertag, "Daigo");
+        assert_eq!(second[0].station_name.as_deref(), Some("Stream 1"));
+        assert_eq!(matches_hits.load(Ordering::SeqCst), 2);
+        assert_eq!(participants_hits.load(Ordering::SeqCst), 1);
+        assert_eq!(stations_hits.load(Ordering::SeqCst), 1);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn fetch_tournament_players_caps_persisted_participants_map() {
+        let app = Router::new().route(
+            "/v2.1/tournaments/cup/participants.json",
+            get(|| async {
+                Json(json!({
+                    "data": [
+                        { "id": "900001", "attributes": { "name": "NewestOne" } },
+                        { "id": "900002", "attributes": { "name": "NewestTwo" } }
+                    ]
+                }))
+            }),
+        );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let api_client = ChallongeApiClient::new().with_endpoints(
+            format!("http://{}/v2.1", addr),
+            format!("http://{}/v1", addr),
+        );
+        let temp_dir =
+            std::env::temp_dir().join(format!("scoreko_challonge_cap_{}", std::process::id()));
+        let bundle_config = Arc::new(BundleConfig::default());
+        let replicants = Arc::new(ReplicantStore::new(temp_dir.clone(), &bundle_config).unwrap());
+        replicants
+            .mutate("challongeParticipantsMap", |val| {
+                let obj = val.as_object_mut().unwrap();
+                for id in 1..=(MAX_PARTICIPANTS_MAP_ENTRIES + 25) {
+                    obj.insert(
+                        id.to_string(),
+                        json!({ "id": id.to_string(), "gamertag": format!("Old{}", id) }),
+                    );
+                }
+            })
+            .unwrap();
+
+        let token_store = Arc::new(TokenStore::new(
+            replicants.clone(),
+            temp_dir.join("key.txt"),
+        ));
+        let oauth_server = Arc::new(OAuthServer::default_challonge(9090));
+        let service =
+            ChallongeService::new(replicants.clone(), bundle_config, token_store, oauth_server)
+                .with_api_client(api_client);
+
+        let players = service
+            .fetch_tournament_players("cup", "header.payload.sig")
+            .await
+            .unwrap();
+        assert_eq!(players.len(), 2);
+
+        let map = replicants
+            .get("challongeParticipantsMap")
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .clone();
+        assert_eq!(map.len(), MAX_PARTICIPANTS_MAP_ENTRIES);
+        assert!(map.contains_key("900001"));
+        assert!(map.contains_key("900002"));
+        assert!(!map.contains_key("1"));
+        assert!(!map.contains_key("27"));
+        assert!(map.contains_key("28"));
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

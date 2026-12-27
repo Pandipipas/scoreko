@@ -698,12 +698,40 @@ pub fn parse_recent_tournaments(payload: &Value) -> Vec<RecentTournament> {
             return;
         }
 
+        let timestamps = attributes
+            .get("timestamps")
+            .and_then(Value::as_object)
+            .unwrap_or(attributes);
+
+        let start_at = parse_timestamp_prop(
+            attributes,
+            &[
+                "started_at",
+                "start_at",
+                "starts_at",
+                "created_at",
+                "startAt",
+            ],
+        )
+        .or_else(|| {
+            parse_timestamp_prop(
+                timestamps,
+                &["started_at", "starts_at", "start_at", "created_at"],
+            )
+        });
+
+        let end_at =
+            parse_timestamp_prop(attributes, &["completed_at", "end_at", "ended_at", "endAt"])
+                .or_else(|| {
+                    parse_timestamp_prop(timestamps, &["completed_at", "ended_at", "end_at"])
+                });
+
         rows.push(RecentTournament {
             id: GraphqlId::String(id),
             name,
             slug,
-            start_at: json_i64(attributes, &["start_at", "started_at", "startAt"]),
-            end_at: json_i64(attributes, &["completed_at", "end_at", "ended_at", "endAt"]),
+            start_at,
+            end_at,
         });
     };
 
@@ -1893,6 +1921,91 @@ mod tests {
         let parsed = parse_recent_tournaments(&payload);
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].slug, "myorg-org_cup");
+    }
+
+    #[test]
+    fn parse_recent_tournaments_parses_v1_and_v2_iso_timestamps() {
+        let v1_payload = json!([
+            {
+                "tournament": {
+                    "id": 1,
+                    "name": "Started Cup",
+                    "url": "started_cup",
+                    "started_at": "2026-11-15T18:00:00Z",
+                    "completed_at": "2026-11-15T22:00:00Z"
+                }
+            },
+            {
+                "tournament": {
+                    "id": 2,
+                    "name": "Pending Cup",
+                    "url": "pending_cup",
+                    "started_at": null,
+                    "created_at": "2026-12-01T10:30:00-05:00"
+                }
+            }
+        ]);
+        let v1_parsed = parse_recent_tournaments(&v1_payload);
+        assert_eq!(v1_parsed.len(), 2);
+        assert_eq!(
+            v1_parsed[0].start_at,
+            Some(
+                chrono::DateTime::parse_from_rfc3339("2026-11-15T18:00:00Z")
+                    .unwrap()
+                    .timestamp()
+            )
+        );
+        assert_eq!(
+            v1_parsed[0].end_at,
+            Some(
+                chrono::DateTime::parse_from_rfc3339("2026-11-15T22:00:00Z")
+                    .unwrap()
+                    .timestamp()
+            )
+        );
+        assert_eq!(
+            v1_parsed[1].start_at,
+            Some(
+                chrono::DateTime::parse_from_rfc3339("2026-12-01T10:30:00-05:00")
+                    .unwrap()
+                    .timestamp()
+            )
+        );
+
+        let v2_payload = json!({
+            "data": [
+                {
+                    "id": "3",
+                    "type": "tournament",
+                    "attributes": {
+                        "name": "V2 Cup",
+                        "url": "v2_cup",
+                        "timestamps": {
+                            "starts_at": "2026-12-20T15:00:00Z",
+                            "completed_at": "2026-12-20T19:00:00Z"
+                        }
+                    }
+                }
+            ]
+        });
+        let v2_parsed = parse_recent_tournaments(&v2_payload);
+        assert_eq!(v2_parsed.len(), 1);
+        assert_eq!(
+            v2_parsed[0].start_at,
+            Some(
+                chrono::DateTime::parse_from_rfc3339("2026-12-20T15:00:00Z")
+                    .unwrap()
+                    .timestamp()
+            )
+        );
+        assert_eq!(
+            v2_parsed[0].end_at,
+            Some(
+                chrono::DateTime::parse_from_rfc3339("2026-12-20T19:00:00Z")
+                    .unwrap()
+                    .timestamp()
+            )
+        );
     }
 
     #[test]
