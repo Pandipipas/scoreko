@@ -128,4 +128,14 @@ describe('release scripts', () => {
 
     expect(() => collectRelease({ rootDir: root, env: {} })).toThrow(/No updater \.sig files/);
   });
+
+  it('keeps bundled static/lib/purify.min.js in sync with installed dompurify', () => {
+    const bundled = fs.readFileSync(path.join(repoRoot, 'static/lib/purify.min.js'), 'utf-8');
+    const installed = fs.readFileSync(
+      path.join(repoRoot, 'node_modules/dompurify/dist/purify.min.js'),
+      'utf-8',
+    );
+
+    expect(bundled).toBe(installed);
+  });
 });
