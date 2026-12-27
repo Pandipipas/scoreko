@@ -1210,7 +1210,11 @@ export default {
   playerDialogSectionIdentity: 'Identidad',
   playerDialogSectionSocials: 'Redes y Avatar',
   playerDialogOpenProfile: 'Abrir perfil en el navegador',
+  playerDialogDiscardBtn: 'Descartar',
   playerDialogUnsavedChanges: 'Cambios sin guardar',
+  playerDialogUnsavedCloseTitle: 'Cambios sin guardar',
+  playerDialogUnsavedCloseMsg:
+    'Tienes cambios sin guardar en este jugador. ¿Quieres descartarlos y cerrar?',
   playerDialogUnsavedSwitchTitle: 'Cambios sin guardar',
   playerDialogUnsavedSwitchMsg:
     'Tienes cambios sin guardar en este jugador. ¿Quieres descartarlos y abrir el perfil del rival?',
