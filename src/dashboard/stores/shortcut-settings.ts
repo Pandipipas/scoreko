@@ -291,29 +291,44 @@ export const useShortcutSettingsStore = defineStore('shortcutSettings', () => {
       typeof next.errors === 'object' && next.errors !== null ? { ...next.errors } : {};
   };
 
-  const syncShortcutsToBackend = async (paused = false): Promise<ShortcutSyncStatus> => {
-    try {
-      const status = await appBridge.sendMessage('shortcuts:sync', {
-        version: SHORTCUTS_SCHEMA_VERSION,
-        enabled: shortcutsEnabled.value,
-        paused,
-        bindings: { ...shortcuts },
-      });
-      applyBackendStatus(status);
-    } catch (err) {
-      console.warn('[shortcut-settings] Failed to sync shortcuts:', err);
-    }
-    return shortcutStatus;
+  let syncChain: Promise<void> = Promise.resolve();
+
+  const enqueueSync = <T>(task: () => Promise<T>): Promise<T> => {
+    const run = syncChain.then(task, task);
+    syncChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
   };
 
-  const setShortcutsPaused = async (paused: boolean) => {
-    try {
-      const status = await appBridge.sendMessage('shortcuts:setPaused', { paused });
-      applyBackendStatus(status);
-    } catch (err) {
-      console.warn('[shortcut-settings] Failed to update shortcut pause state:', err);
-    }
+  const syncShortcutsToBackend = (paused = false): Promise<ShortcutSyncStatus> => {
+    const payload = {
+      version: SHORTCUTS_SCHEMA_VERSION,
+      enabled: shortcutsEnabled.value,
+      paused,
+      bindings: { ...shortcuts },
+    };
+    return enqueueSync(async () => {
+      try {
+        const status = await appBridge.sendMessage('shortcuts:sync', payload);
+        applyBackendStatus(status);
+      } catch (err) {
+        console.warn('[shortcut-settings] Failed to sync shortcuts:', err);
+      }
+      return shortcutStatus;
+    });
   };
+
+  const setShortcutsPaused = (paused: boolean): Promise<void> =>
+    enqueueSync(async () => {
+      try {
+        const status = await appBridge.sendMessage('shortcuts:setPaused', { paused });
+        applyBackendStatus(status);
+      } catch (err) {
+        console.warn('[shortcut-settings] Failed to update shortcut pause state:', err);
+      }
+    });
 
   const setShortcutsEnabled = async (enabled: boolean) => {
     shortcutsEnabled.value = enabled;
