@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { appBridge } from '@/bridge/client';
+import type { BracketEvent, BracketPhase, BracketPhaseGroup } from '@/types';
 import challongeIcoUrl from '../../assets/challonge.ico';
 import startggSvgUrl from '../../assets/startgg.svg';
 import { useDashboardUi } from '../../composables/useDashboardUi';
@@ -7,6 +9,7 @@ import type { useIntegration } from '../../composables/useIntegration';
 import { useNotify } from '../../composables/useNotify';
 import { t } from '../../i18n';
 import { useBracketStore } from '../../stores/bracket';
+import { extractApiErrorMessage } from '../../util/api-errors';
 import TournamentSearchSelect from './TournamentSearchSelect.vue';
 
 defineOptions({ name: 'TournamentSetupDialog' });
@@ -45,6 +48,19 @@ const showCreateAdvanced = ref(false);
 const isCreatingTournament = ref(false);
 const isImportingPlayers = ref(false);
 
+const draftProvider = ref<'startgg' | 'challonge' | null>(null);
+const draftStartggSlug = ref('');
+const draftChallongeSlug = ref('');
+const draftEvents = ref<BracketEvent[]>([]);
+const draftPhases = ref<BracketPhase[]>([]);
+const draftGroups = ref<BracketPhaseGroup[]>([]);
+const draftEventId = ref('');
+const draftPhaseId = ref('');
+const draftGroupId = ref('');
+const loadingDraftBracket = ref(false);
+let draftFetchSeq = 0;
+let loadedDraftStartggSlug = '';
+
 const createForm = ref<{
   name: string;
   tournamentType: 'double elimination' | 'single elimination' | 'round robin' | 'swiss';
@@ -68,10 +84,46 @@ const createForm = ref<{
 });
 
 watch(isOpen, (open) => {
+  draftFetchSeq += 1;
+  loadingDraftBracket.value = false;
   if (open) {
     setupStep.value = 1;
     challongeMode.value = 'fetch';
     showCreateAdvanced.value = false;
+    draftProvider.value = bracketStore.attached.provider ?? bracketStore.provider;
+    draftStartggSlug.value =
+      props.startggSlug ||
+      (bracketStore.attached.provider === 'startgg'
+        ? bracketStore.attached.tournamentSlug || ''
+        : '');
+    draftChallongeSlug.value =
+      props.challongeSlug ||
+      (bracketStore.attached.provider === 'challonge'
+        ? bracketStore.attached.tournamentSlug || ''
+        : '');
+
+    if (
+      draftStartggSlug.value &&
+      draftStartggSlug.value === bracketStore.startggTournamentSlug &&
+      bracketStore.events.length > 0
+    ) {
+      loadedDraftStartggSlug = draftStartggSlug.value;
+      draftEvents.value = [...bracketStore.events];
+      draftPhases.value = [...bracketStore.phases];
+      draftGroups.value = [...bracketStore.groups];
+      draftEventId.value = bracketStore.startggEventId;
+      draftPhaseId.value = bracketStore.startggPhaseId;
+      draftGroupId.value = bracketStore.startggGroupId;
+    } else {
+      loadedDraftStartggSlug = '';
+      draftEvents.value = [];
+      draftPhases.value = [];
+      draftGroups.value = [];
+      draftEventId.value = '';
+      draftPhaseId.value = '';
+      draftGroupId.value = '';
+    }
+
     createForm.value = {
       name: '',
       tournamentType: 'double elimination',
@@ -86,6 +138,92 @@ watch(isOpen, (open) => {
   }
 });
 
+watch(draftStartggSlug, (slug) => {
+  if (slug !== loadedDraftStartggSlug) {
+    draftFetchSeq += 1;
+    loadedDraftStartggSlug = '';
+    draftEvents.value = [];
+    draftPhases.value = [];
+    draftGroups.value = [];
+    draftEventId.value = '';
+    draftPhaseId.value = '';
+    draftGroupId.value = '';
+  }
+});
+
+const loadDraftStartggGroups = async (phaseId: string) => {
+  if (!phaseId) return;
+  const seq = ++draftFetchSeq;
+  loadingDraftBracket.value = true;
+  try {
+    const fetched: BracketPhaseGroup[] = await appBridge.sendMessage('startgg:fetchGroups', {
+      phaseId,
+    });
+    if (seq !== draftFetchSeq || !isOpen.value) return;
+    draftPhaseId.value = phaseId;
+    draftGroups.value = fetched;
+    draftGroupId.value = fetched.length === 1 && fetched[0]?.id ? String(fetched[0].id) : '';
+  } catch (err) {
+    if (seq === draftFetchSeq && isOpen.value) {
+      notifyError(extractApiErrorMessage(err, t('bracketFetchStartggGroupsFailed')));
+    }
+  } finally {
+    if (seq === draftFetchSeq) loadingDraftBracket.value = false;
+  }
+};
+
+const loadDraftStartggPhases = async (eventId: string) => {
+  if (!eventId) return;
+  const seq = ++draftFetchSeq;
+  loadingDraftBracket.value = true;
+  try {
+    const fetched: BracketPhase[] = await appBridge.sendMessage('startgg:fetchPhases', {
+      eventId,
+    });
+    if (seq !== draftFetchSeq || !isOpen.value) return;
+    draftEventId.value = eventId;
+    draftPhases.value = fetched;
+    draftPhaseId.value = '';
+    draftGroups.value = [];
+    draftGroupId.value = '';
+    if (fetched.length === 1 && fetched[0]?.id) {
+      await loadDraftStartggGroups(String(fetched[0].id));
+    }
+  } catch (err) {
+    if (seq === draftFetchSeq && isOpen.value) {
+      notifyError(extractApiErrorMessage(err, t('bracketFetchStartggPhasesFailed')));
+    }
+  } finally {
+    if (seq === draftFetchSeq) loadingDraftBracket.value = false;
+  }
+};
+
+const loadDraftStartggEvents = async (slug: string) => {
+  if (!slug) return;
+  const seq = ++draftFetchSeq;
+  loadingDraftBracket.value = true;
+  try {
+    const fetched: BracketEvent[] = await appBridge.sendMessage('startgg:fetchEvents', { slug });
+    if (seq !== draftFetchSeq || !isOpen.value) return;
+    loadedDraftStartggSlug = slug;
+    draftEvents.value = fetched;
+    draftEventId.value = '';
+    draftPhases.value = [];
+    draftPhaseId.value = '';
+    draftGroups.value = [];
+    draftGroupId.value = '';
+    if (fetched.length === 1 && fetched[0]?.id) {
+      await loadDraftStartggPhases(String(fetched[0].id));
+    }
+  } catch (err) {
+    if (seq === draftFetchSeq && isOpen.value) {
+      notifyError(extractApiErrorMessage(err, t('bracketFetchStartggEventsFailed')));
+    }
+  } finally {
+    if (seq === draftFetchSeq) loadingDraftBracket.value = false;
+  }
+};
+
 const challongeFormatOptions = computed(() => [
   { label: t('challongeFormatDoubleElim'), value: 'double elimination' as const },
   { label: t('challongeFormatSingleElim'), value: 'single elimination' as const },
@@ -99,18 +237,8 @@ const grandFinalsOptions = computed(() => [
   { label: t('challongeGfSkip'), value: 'skip' as const },
 ]);
 
-const startggSelectedSlug = computed({
-  get: () => props.startggSlug,
-  set: (val: string) => emit('update:startggSlug', val),
-});
-
-const challongeSelectedSlug = computed({
-  get: () => props.challongeSlug,
-  set: (val: string) => emit('update:challongeSlug', val),
-});
-
 const setProvider = (prov: 'startgg' | 'challonge') => {
-  bracketStore.provider = prov;
+  draftProvider.value = prov;
   challongeMode.value = 'fetch';
 };
 
@@ -143,7 +271,7 @@ const handleCreateChallongeTournament = async () => {
           : undefined,
     });
     if (created) {
-      challongeSelectedSlug.value = created.slug;
+      draftChallongeSlug.value = created.slug;
       await props.challonge.loadRecentTournaments();
       setupStep.value = 4;
     }
@@ -153,11 +281,11 @@ const handleCreateChallongeTournament = async () => {
 };
 
 const onContinueStep1 = () => {
-  if (!bracketStore.provider) {
+  if (!draftProvider.value) {
     notifyWarning(t('tournamentProviderRequired'));
     return;
   }
-  if (bracketStore.provider === 'startgg' && !props.startgg.hasTokenConfigured) {
+  if (draftProvider.value === 'startgg' && !props.startgg.hasTokenConfigured) {
     notifyError(t('tournamentStartggNotConnected'), {
       actions: [
         {
@@ -170,7 +298,7 @@ const onContinueStep1 = () => {
     });
     return;
   }
-  if (bracketStore.provider === 'challonge' && !props.challonge.hasTokenConfigured) {
+  if (draftProvider.value === 'challonge' && !props.challonge.hasTokenConfigured) {
     notifyError(t('tournamentChallongeNotConnected'), {
       actions: [
         {
@@ -187,19 +315,22 @@ const onContinueStep1 = () => {
 };
 
 const onContinueStep2 = () => {
-  if (bracketStore.provider === 'startgg') {
-    if (!props.startgg.selectedTournamentSlug) {
+  if (draftProvider.value === 'startgg') {
+    if (!draftStartggSlug.value) {
       notifyWarning(t('playersSelectTournamentFirst'));
       return;
     }
     setupStep.value = 3;
-  } else if (bracketStore.provider === 'challonge') {
+    if (loadedDraftStartggSlug !== draftStartggSlug.value) {
+      void loadDraftStartggEvents(draftStartggSlug.value);
+    }
+  } else if (draftProvider.value === 'challonge') {
     setupStep.value = 3;
   }
 };
 
 const onContinueChallongeFetch = () => {
-  if (!props.challonge.selectedTournamentSlug) {
+  if (!draftChallongeSlug.value) {
     notifyWarning(t('playersSelectTournamentFirst'));
     return;
   }
@@ -207,7 +338,7 @@ const onContinueChallongeFetch = () => {
 };
 
 const onContinueStep3 = () => {
-  if (!bracketStore.startggGroupId) {
+  if (!draftGroupId.value) {
     notifyWarning(t('tournamentSelectPoolGroup'));
     return;
   }
@@ -215,19 +346,35 @@ const onContinueStep3 = () => {
 };
 
 const finishPinTournament = () => {
-  if (
-    bracketStore.provider === 'challonge' &&
-    props.challonge.selectedTournamentSlug &&
-    bracketStore.challongeTournamentSlug !== props.challonge.selectedTournamentSlug
-  ) {
-    bracketStore.challongeTournamentSlug = props.challonge.selectedTournamentSlug;
-    void bracketStore.fetchChallongeMatches(props.challonge.selectedTournamentSlug);
+  if (draftProvider.value === 'startgg' && draftStartggSlug.value) {
+    const slug = draftStartggSlug.value;
+    const selectedName =
+      props.startgg.recentTournaments.find((entry) => entry.slug === slug)?.name || slug;
+    emit('update:startggSlug', slug);
+    bracketStore.pinTournament({
+      provider: 'startgg',
+      slug,
+      name: selectedName,
+      startgg: {
+        events: draftEvents.value,
+        phases: draftPhases.value,
+        groups: draftGroups.value,
+        eventId: draftEventId.value,
+        phaseId: draftPhaseId.value,
+        groupId: draftGroupId.value,
+      },
+    });
+  } else if (draftProvider.value === 'challonge' && draftChallongeSlug.value) {
+    const slug = draftChallongeSlug.value;
+    const selectedName =
+      props.challonge.recentTournaments.find((entry) => entry.slug === slug)?.name || slug;
+    emit('update:challongeSlug', slug);
+    bracketStore.pinTournament({
+      provider: 'challonge',
+      slug,
+      name: selectedName,
+    });
   }
-  const selectedName =
-    bracketStore.provider === 'startgg'
-      ? props.startgg.selectedTournamentOption?.name || bracketStore.startggTournamentSlug
-      : props.challonge.selectedTournamentOption?.name || bracketStore.challongeTournamentSlug;
-  bracketStore.attachTournament(selectedName || undefined);
   setupStep.value = 1;
   emit('pinned');
   isOpen.value = false;
@@ -236,10 +383,20 @@ const finishPinTournament = () => {
 const onImportAndPin = async () => {
   isImportingPlayers.value = true;
   try {
-    if (bracketStore.provider === 'startgg' && props.startgg.selectedTournamentOption) {
-      await props.startgg.autoImportAllPlayers(props.startgg.selectedTournamentOption);
-    } else if (bracketStore.provider === 'challonge' && props.challonge.selectedTournamentOption) {
-      await props.challonge.autoImportAllPlayers(props.challonge.selectedTournamentOption);
+    if (draftProvider.value === 'startgg' && draftStartggSlug.value) {
+      const target = props.startgg.recentTournaments.find(
+        (entry) => entry.slug === draftStartggSlug.value,
+      );
+      if (target) {
+        await props.startgg.autoImportAllPlayers(target);
+      }
+    } else if (draftProvider.value === 'challonge' && draftChallongeSlug.value) {
+      const target = props.challonge.recentTournaments.find(
+        (entry) => entry.slug === draftChallongeSlug.value,
+      );
+      if (target) {
+        await props.challonge.autoImportAllPlayers(target);
+      }
     }
   } catch {
     notifyWarning(t('bracketAttachPartial'));
@@ -276,7 +433,7 @@ const onImportAndPin = async () => {
               flat
               no-caps
               class="select-toggle-btn"
-              :class="{ 'active-selection': bracketStore.provider === 'startgg' }"
+              :class="{ 'active-selection': draftProvider === 'startgg' }"
               @click="setProvider('startgg')"
             >
               <img
@@ -290,7 +447,7 @@ const onImportAndPin = async () => {
               flat
               no-caps
               class="select-toggle-btn"
-              :class="{ 'active-selection': bracketStore.provider === 'challonge' }"
+              :class="{ 'active-selection': draftProvider === 'challonge' }"
               @click="setProvider('challonge')"
             >
               <img
@@ -314,14 +471,14 @@ const onImportAndPin = async () => {
         </QStep>
 
         <QStep
-          v-if="bracketStore.provider === 'startgg'"
+          v-if="draftProvider === 'startgg'"
           :name="2"
           :title="t('bracketTournament')"
           icon="search"
           :done="setupStep > 2"
         >
           <TournamentSearchSelect
-            v-model="startggSelectedSlug"
+            v-model="draftStartggSlug"
             provider="startgg"
             :integration="startgg"
             show-admin-warning
@@ -348,7 +505,7 @@ const onImportAndPin = async () => {
         </QStep>
 
         <QStep
-          v-else-if="bracketStore.provider === 'challonge'"
+          v-else-if="draftProvider === 'challonge'"
           :name="2"
           :title="t('tournamentStepAction')"
           icon="tune"
@@ -420,17 +577,20 @@ const onImportAndPin = async () => {
         </QStep>
 
         <QStep
-          v-if="bracketStore.provider === 'startgg'"
+          v-if="draftProvider === 'startgg'"
           :name="3"
           :title="t('tournamentStepSelectBracket')"
           icon="account_tree"
           :done="setupStep > 3"
         >
-          <div class="column q-gutter-md">
+          <div v-if="loadingDraftBracket && !draftEvents.length" class="row justify-center q-py-md">
+            <QSpinner color="primary" size="2em" />
+          </div>
+          <div v-else class="column q-gutter-md">
             <QSelect
-              v-if="bracketStore.events.length"
-              v-model="bracketStore.startggEventId"
-              :options="bracketStore.events"
+              v-if="draftEvents.length"
+              v-model="draftEventId"
+              :options="draftEvents"
               option-value="id"
               option-label="name"
               emit-value
@@ -442,13 +602,13 @@ const onImportAndPin = async () => {
               :label="t('bracketEvent')"
               class="desk-field"
               popup-content-class="glass-panel glass-dropdown"
-              @update:model-value="bracketStore.fetchStartggPhases"
+              @update:model-value="loadDraftStartggPhases"
             />
 
             <QSelect
-              v-if="bracketStore.phases.length"
-              v-model="bracketStore.startggPhaseId"
-              :options="bracketStore.phases"
+              v-if="draftPhases.length"
+              v-model="draftPhaseId"
+              :options="draftPhases"
               option-value="id"
               option-label="name"
               emit-value
@@ -460,13 +620,13 @@ const onImportAndPin = async () => {
               :label="t('bracketPhase')"
               class="desk-field"
               popup-content-class="glass-panel glass-dropdown"
-              @update:model-value="bracketStore.fetchStartggGroups"
+              @update:model-value="loadDraftStartggGroups"
             />
 
             <QSelect
-              v-if="bracketStore.groups.length"
-              v-model="bracketStore.startggGroupId"
-              :options="bracketStore.groups"
+              v-if="draftGroups.length"
+              v-model="draftGroupId"
+              :options="draftGroups"
               option-value="id"
               option-label="name"
               emit-value
@@ -478,7 +638,6 @@ const onImportAndPin = async () => {
               :label="t('bracketPool')"
               class="desk-field"
               popup-content-class="glass-panel glass-dropdown"
-              @update:model-value="bracketStore.fetchStartggSets"
             />
           </div>
           <QStepperNavigation>
@@ -488,6 +647,7 @@ const onImportAndPin = async () => {
               color="primary"
               :label="t('tournamentBtnContinue')"
               class="primary-action-btn"
+              :disable="loadingDraftBracket"
               @click="onContinueStep3"
             />
             <QBtn
@@ -502,7 +662,7 @@ const onImportAndPin = async () => {
         </QStep>
 
         <QStep
-          v-else-if="bracketStore.provider === 'challonge'"
+          v-else-if="draftProvider === 'challonge'"
           :name="3"
           :title="challongeMode === 'create' ? t('challongeCreateTitle') : t('bracketTournament')"
           :icon="challongeMode === 'create' ? 'add_circle' : 'search'"
@@ -510,7 +670,7 @@ const onImportAndPin = async () => {
         >
           <div v-if="challongeMode === 'fetch'" class="column q-gutter-md">
             <TournamentSearchSelect
-              v-model="challongeSelectedSlug"
+              v-model="draftChallongeSlug"
               provider="challonge"
               :integration="challonge"
               show-admin-warning

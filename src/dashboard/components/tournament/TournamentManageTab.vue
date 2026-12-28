@@ -1,8 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
-import type { TournamentStateAction, UpdateTournamentParams } from '@/types';
+import type {
+  ChallongeTournamentDetails,
+  TournamentStateAction,
+  UpdateTournamentParams,
+} from '@/types';
 import { useConfirmDialog } from '../../composables/useConfirmDialog';
 import { useBracketStore } from '../../stores/bracket';
+import {
+  areChallongeEditFormsEqual,
+  buildChallongeEditForm,
+  type ChallongeEditForm,
+} from '../../stores/bracket/challonge-actions';
 import { t } from '../../i18n';
 
 defineOptions({ name: 'TournamentManageTab' });
@@ -29,16 +38,7 @@ const isChangingState = ref(false);
 const isSavingSettings = ref(false);
 const isDeleting = ref(false);
 
-const editForm = ref<{
-  name: string;
-  tournamentType: 'double elimination' | 'single elimination' | 'round robin' | 'swiss';
-  gameName: string;
-  description: string;
-  openSignup: boolean;
-  checkInDuration: number | null;
-  holdThirdPlaceMatch: boolean;
-  grandFinalsModifier: '' | 'single match' | 'skip';
-}>({
+const editForm = ref<ChallongeEditForm>({
   name: '',
   tournamentType: 'double elimination',
   gameName: '',
@@ -48,6 +48,13 @@ const editForm = ref<{
   holdThirdPlaceMatch: false,
   grandFinalsModifier: '',
 });
+const baselineForm = ref<ChallongeEditForm | null>(null);
+const loadedSlug = ref('');
+
+const isFormDirty = computed(
+  () =>
+    baselineForm.value !== null && !areChallongeEditFormsEqual(editForm.value, baselineForm.value),
+);
 
 const formatOptions = computed(() => [
   { label: t('challongeFormatDoubleElim'), value: 'double elimination' as const },
@@ -62,35 +69,23 @@ const grandFinalsOptions = computed(() => [
   { label: t('challongeGfSkip'), value: 'skip' as const },
 ]);
 
-const loadForm = () => {
-  const d = details.value;
-  if (!d) return;
-  const normalizedType = (d.tournamentType || 'double elimination').toLowerCase();
-  const validType =
-    normalizedType === 'single elimination' ||
-    normalizedType === 'round robin' ||
-    normalizedType === 'swiss'
-      ? normalizedType
-      : 'double elimination';
-
-  const gfm =
-    d.grandFinalsModifier === 'single match' || d.grandFinalsModifier === 'skip'
-      ? d.grandFinalsModifier
-      : '';
-
-  editForm.value = {
-    name: d.name || '',
-    tournamentType: validType,
-    gameName: d.gameName || '',
-    description: d.description || '',
-    openSignup: Boolean(d.openSignup),
-    checkInDuration: d.checkInDuration ?? null,
-    holdThirdPlaceMatch: Boolean(d.holdThirdPlaceMatch),
-    grandFinalsModifier: gfm,
-  };
+const loadForm = (d: ChallongeTournamentDetails) => {
+  const next = buildChallongeEditForm(d);
+  editForm.value = { ...next };
+  baselineForm.value = { ...next };
+  loadedSlug.value = d.slug;
 };
 
-watch(details, loadForm, { immediate: true });
+watch(
+  details,
+  (d) => {
+    if (!d) return;
+    if (baselineForm.value === null || d.slug !== loadedSlug.value || !isFormDirty.value) {
+      loadForm(d);
+    }
+  },
+  { immediate: true },
+);
 
 onMounted(() => {
   if (currentSlug.value) {
@@ -171,7 +166,10 @@ const handleSaveSettings = async () => {
         ? { grandFinalsModifier: editForm.value.grandFinalsModifier }
         : {}),
     };
-    await bracketStore.updateChallongeTournament(currentSlug.value, payload);
+    const updated = await bracketStore.updateChallongeTournament(currentSlug.value, payload);
+    if (updated) {
+      loadForm(updated);
+    }
   } finally {
     isSavingSettings.value = false;
   }
