@@ -12,6 +12,62 @@ import type {
 import { t } from '../../i18n';
 import type { AttachedBracket, RunActionOptions } from './storage';
 
+export interface ChallongeEditForm {
+  name: string;
+  tournamentType: 'double elimination' | 'single elimination' | 'round robin' | 'swiss';
+  gameName: string;
+  description: string;
+  openSignup: boolean;
+  checkInDuration: number | null;
+  holdThirdPlaceMatch: boolean;
+  grandFinalsModifier: '' | 'single match' | 'skip';
+}
+
+export function buildChallongeEditForm(d: ChallongeTournamentDetails): ChallongeEditForm {
+  const normalizedType = (d.tournamentType || 'double elimination').toLowerCase();
+  const validType =
+    normalizedType === 'single elimination' ||
+    normalizedType === 'round robin' ||
+    normalizedType === 'swiss'
+      ? normalizedType
+      : 'double elimination';
+
+  const gfm =
+    d.grandFinalsModifier === 'single match' || d.grandFinalsModifier === 'skip'
+      ? d.grandFinalsModifier
+      : '';
+
+  return {
+    name: d.name || '',
+    tournamentType: validType,
+    gameName: d.gameName || '',
+    description: d.description || '',
+    openSignup: Boolean(d.openSignup),
+    checkInDuration: d.checkInDuration ?? null,
+    holdThirdPlaceMatch: Boolean(d.holdThirdPlaceMatch),
+    grandFinalsModifier: gfm,
+  };
+}
+
+const normalizeCheckIn = (val: number | string | null | undefined): number | null => {
+  if (val === null || val === undefined || val === '') return null;
+  const num = Number(val);
+  return Number.isFinite(num) ? num : null;
+};
+
+export function areChallongeEditFormsEqual(a: ChallongeEditForm, b: ChallongeEditForm): boolean {
+  return (
+    a.name === b.name &&
+    a.tournamentType === b.tournamentType &&
+    a.gameName === b.gameName &&
+    a.description === b.description &&
+    a.openSignup === b.openSignup &&
+    normalizeCheckIn(a.checkInDuration) === normalizeCheckIn(b.checkInDuration) &&
+    a.holdThirdPlaceMatch === b.holdThirdPlaceMatch &&
+    a.grandFinalsModifier === b.grandFinalsModifier
+  );
+}
+
 export interface ChallongeActionsContext {
   provider: Ref<'startgg' | 'challonge' | null>;
   challongeTournamentSlug: Ref<string>;
