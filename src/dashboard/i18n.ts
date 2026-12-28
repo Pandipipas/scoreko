@@ -26,21 +26,44 @@ const getStoredLocale = (): Locale => {
 };
 
 export const locale = ref<Locale>(getStoredLocale());
+let pendingLocale: Locale | null = null;
 
 watch(
-  () => graphicsSettingsReplicant?.data?.locale,
-  (newLocale) => {
-    if (newLocale && newLocale !== locale.value) {
-      locale.value = normalizeLocale(newLocale);
+  () => [graphicsSettingsReplicant?.data, graphicsSettingsReplicant?.data?.locale] as const,
+  ([data, newLocale]) => {
+    if (data && pendingLocale !== null) {
+      const target = pendingLocale;
+      pendingLocale = null;
+      if (data.locale !== target) {
+        data.locale = target;
+        graphicsSettingsReplicant.save?.(true);
+      }
+      if (locale.value !== target) {
+        locale.value = target;
+      }
+      return;
+    }
+
+    if (newLocale) {
+      const normalized = normalizeLocale(newLocale);
+      if (normalized !== locale.value) {
+        locale.value = normalized;
+      }
+      writeStorage(STORAGE_KEY, normalized);
     }
   },
 );
 
 export const setLocale = (value: Locale) => {
-  locale.value = normalizeLocale(value);
-  writeStorage(STORAGE_KEY, locale.value);
-  if (graphicsSettingsReplicant && graphicsSettingsReplicant.data) {
-    graphicsSettingsReplicant.data.locale = locale.value;
+  const normalized = normalizeLocale(value);
+  locale.value = normalized;
+  writeStorage(STORAGE_KEY, normalized);
+  if (graphicsSettingsReplicant?.data) {
+    pendingLocale = null;
+    graphicsSettingsReplicant.data.locale = normalized;
+    graphicsSettingsReplicant.save?.(true);
+  } else {
+    pendingLocale = normalized;
   }
 };
 
@@ -49,9 +72,9 @@ export const t = (key: keyof Translations, params?: Record<string, string | numb
   const bundle = messages[currentLocale] || messages.en;
   let text = bundle[key] || messages.en[key] || key;
   if (params) {
-    for (const [paramKey, paramValue] of Object.entries(params)) {
-      text = text.replace(new RegExp(`\\{${paramKey}\\}`, 'g'), String(paramValue));
-    }
+    text = text.replace(/\{([^{}]+)\}/g, (match, paramKey: string) =>
+      Object.prototype.hasOwnProperty.call(params, paramKey) ? String(params[paramKey]) : match,
+    );
   }
   return text;
 };

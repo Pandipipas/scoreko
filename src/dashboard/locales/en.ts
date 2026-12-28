@@ -1194,7 +1194,10 @@ export default {
   playerDialogSectionIdentity: 'Identity',
   playerDialogSectionSocials: 'Socials & Avatar',
   playerDialogOpenProfile: 'Open profile in browser',
+  playerDialogDiscardBtn: 'Discard',
   playerDialogUnsavedChanges: 'Unsaved changes',
+  playerDialogUnsavedCloseTitle: 'Unsaved Changes',
+  playerDialogUnsavedCloseMsg: 'You have unsaved changes on this player. Discard them and close?',
   playerDialogUnsavedSwitchTitle: 'Unsaved Changes',
   playerDialogUnsavedSwitchMsg:
     'You have unsaved changes on this player. Discard them and open the rival’s profile?',

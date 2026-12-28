@@ -129,4 +129,46 @@ describe('useShortcutSettingsStore', () => {
     const explicitV2 = useShortcutSettingsStore();
     expect(explicitV2.shortcuts.resetScores).toBe('Alt+R');
   });
+
+  it('serializes rapid shortcut sync calls in FIFO order', async () => {
+    const sentBindings: string[] = [];
+    let releaseFirst!: () => void;
+    const firstBlocked = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+
+    const sendMessage = vi
+      .spyOn(appBridge, 'sendMessage')
+      .mockImplementation(async (_name, data) => {
+        const payload = data as { bindings: { leftIncrement: string } };
+        sentBindings.push(payload.bindings.leftIncrement);
+        if (sentBindings.length === 1) {
+          await firstBlocked;
+        }
+        return {
+          supported: true,
+          enabled: true,
+          paused: false,
+          registered: [payload.bindings.leftIncrement ? 'leftIncrement' : ''],
+          errors: {},
+        };
+      });
+
+    try {
+      const store = useShortcutSettingsStore();
+      const p1 = store.setShortcut('leftIncrement', 'F7');
+      const p2 = store.setShortcut('leftIncrement', 'F8');
+
+      await Promise.resolve();
+      expect(sentBindings).toEqual(['F7']);
+
+      releaseFirst();
+      await Promise.all([p1, p2]);
+
+      expect(sentBindings).toEqual(['F7', 'F8']);
+      expect(store.shortcuts.leftIncrement).toBe('F8');
+    } finally {
+      sendMessage.mockRestore();
+    }
+  });
 });

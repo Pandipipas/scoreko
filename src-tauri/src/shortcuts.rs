@@ -443,6 +443,7 @@ pub struct GlobalShortcutService {
     app_handle: RwLock<Option<AppHandle>>,
     sync_lock: parking_lot::Mutex<()>,
     persist_lock: Arc<parking_lot::Mutex<()>>,
+    pending_persist: Arc<parking_lot::Mutex<Option<String>>>,
     state: RwLock<ShortcutRuntimeState>,
     action_tx: broadcast::Sender<GlobalShortcutActionEvent>,
 }
@@ -458,6 +459,7 @@ impl GlobalShortcutService {
             app_handle: RwLock::new(None),
             sync_lock: parking_lot::Mutex::new(()),
             persist_lock: Arc::new(parking_lot::Mutex::new(())),
+            pending_persist: Arc::new(parking_lot::Mutex::new(None)),
             state: RwLock::new(ShortcutRuntimeState {
                 config: GlobalShortcutsConfig {
                     paused: false,
@@ -506,16 +508,21 @@ impl GlobalShortcutService {
         let Ok(json_str) = serde_json::to_string_pretty(&persisted) else {
             return;
         };
+        // always overwrite the pending slot so out-of-order blocking tasks can't write stale bindings
+        *self.pending_persist.lock() = Some(json_str);
         let config_path = self.config_path.clone();
         let persist_lock = self.persist_lock.clone();
+        let pending_persist = self.pending_persist.clone();
         let write_fn = move || {
             let _guard = persist_lock.lock();
-            if let Err(err) = crate::util::fs::write_atomic(&config_path, json_str.as_bytes()) {
-                warn!(
-                    "Failed to persist global shortcuts config at {}: {:#}",
-                    config_path.display(),
-                    err
-                );
+            while let Some(payload) = pending_persist.lock().take() {
+                if let Err(err) = crate::util::fs::write_atomic(&config_path, payload.as_bytes()) {
+                    warn!(
+                        "Failed to persist global shortcuts config at {}: {:#}",
+                        config_path.display(),
+                        err
+                    );
+                }
             }
         };
 
@@ -542,6 +549,10 @@ impl GlobalShortcutService {
 
     pub fn sync_config(&self, config: GlobalShortcutsConfig) -> GlobalShortcutSyncStatus {
         let _sync_guard = self.sync_lock.lock();
+        self.sync_config_locked(config)
+    }
+
+    fn sync_config_locked(&self, config: GlobalShortcutsConfig) -> GlobalShortcutSyncStatus {
         let (config, _) = migrate_shortcuts_config(config);
         let app_handle_opt = self.app_handle.read().clone();
 
@@ -678,9 +689,10 @@ impl GlobalShortcutService {
     }
 
     pub fn set_paused(&self, paused: bool) -> GlobalShortcutSyncStatus {
-        let mut current = self.get_config();
+        let _sync_guard = self.sync_lock.lock();
+        let mut current = self.state.read().config.clone();
         current.paused = paused;
-        self.sync_config(current)
+        self.sync_config_locked(current)
     }
 
     pub fn handle_shortcut_id(&self, shortcut_id: u32) {
@@ -886,6 +898,61 @@ mod tests {
         assert_eq!(
             format_registration_error("Alt+0", "Some other OS error"),
             "Some other OS error"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn rapid_sync_config_persists_latest_bindings_without_stale_overwrites() {
+        let (dir, replicants) = make_replicants();
+        let config_path = dir.path().join("global-shortcuts.json");
+        let svc = GlobalShortcutService::new(replicants, config_path.clone());
+
+        for idx in 1..=12 {
+            let mut bindings = BTreeMap::new();
+            bindings.insert("leftIncrement".to_string(), format!("F{}", idx));
+            svc.sync_config(GlobalShortcutsConfig {
+                version: CURRENT_SHORTCUTS_CONFIG_VERSION,
+                enabled: true,
+                paused: false,
+                bindings,
+            });
+        }
+
+        // wait for any queued blocking writer to drain
+        let _guard = svc.persist_lock.lock();
+        drop(_guard);
+        for _ in 0..50 {
+            if svc.pending_persist.lock().is_none() {
+                if let Ok(raw) = fs::read_to_string(&config_path) {
+                    if let Ok(persisted) = serde_json::from_str::<GlobalShortcutsConfig>(&raw) {
+                        if persisted.bindings.get("leftIncrement").map(String::as_str)
+                            == Some("F12")
+                        {
+                            break;
+                        }
+                    }
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+
+        let persisted: GlobalShortcutsConfig =
+            serde_json::from_str(&fs::read_to_string(&config_path).unwrap()).unwrap();
+        assert_eq!(
+            persisted.bindings.get("leftIncrement").map(String::as_str),
+            Some("F12")
+        );
+
+        let paused_status = svc.set_paused(true);
+        assert!(paused_status.paused);
+        let resumed_status = svc.set_paused(false);
+        assert!(!resumed_status.paused);
+        assert_eq!(
+            svc.get_config()
+                .bindings
+                .get("leftIncrement")
+                .map(String::as_str),
+            Some("F12")
         );
     }
 }
