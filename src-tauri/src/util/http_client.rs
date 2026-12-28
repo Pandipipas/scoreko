@@ -17,8 +17,13 @@ pub type HyperClient<B> = Client<HttpsConnector<HttpConnector>, B>;
 pub use crate::brand::USER_AGENT as DEFAULT_USER_AGENT;
 
 pub fn build_https_connector() -> HttpsConnector<HttpConnector> {
+    // shortcut: ring lacks post-quantum TLS; switch to aws-lc-rs if Windows build deps allow it
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+
     HttpsConnectorBuilder::new()
-        .with_webpki_roots()
+        .with_provider_and_webpki_roots(provider)
+        .expect("failed to configure rustls ring provider")
         .https_or_http()
         .enable_http1()
         .enable_http2()
