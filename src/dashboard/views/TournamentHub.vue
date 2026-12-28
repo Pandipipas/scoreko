@@ -191,27 +191,30 @@ const hasActiveBracketFilter = computed(
   () => showOnlyPlayable.value || showOnlyReady.value || hideCompleted.value,
 );
 
-const bracketHighlightedIds = computed(() => {
-  if (!isSearchActive.value) return new Set<string>();
-  const ids = new Set<string>();
-  for (const match of bracketStore.matches) {
-    if (isMatchHighlighted(match)) ids.add(match.id);
+const bracketFilterState = computed(() => {
+  const highlightedIds = new Set<string>();
+  const dimmedIds = new Set<string>();
+  if (activeHubTab.value !== 'matches' || viewMode.value !== 'bracket') {
+    return { highlightedIds, dimmedIds };
   }
-  return ids;
-});
+  const searchActive = isSearchActive.value;
+  const filterActive = hasActiveBracketFilter.value;
+  if (!searchActive && !filterActive) {
+    return { highlightedIds, dimmedIds };
+  }
 
-const bracketDimmedIds = computed(() => {
-  if (!isSearchActive.value && !hasActiveBracketFilter.value) return new Set<string>();
-  const visibleIds = new Set(filteredMatches.value.map((m) => m.id));
-  const ids = new Set<string>();
+  const visibleIds = filterActive ? new Set(filteredMatches.value.map((m) => m.id)) : null;
   for (const match of bracketStore.matches) {
-    const passesFilter = !hasActiveBracketFilter.value || visibleIds.has(match.id);
-    const passesSearch = !isSearchActive.value || isMatchHighlighted(match);
-    if (!passesFilter || !passesSearch) {
-      ids.add(match.id);
+    const matchesSearch = searchActive ? isMatchHighlighted(match) : true;
+    if (searchActive && matchesSearch) {
+      highlightedIds.add(match.id);
+    }
+    const passesFilter = !visibleIds || visibleIds.has(match.id);
+    if (!passesFilter || !matchesSearch) {
+      dimmedIds.add(match.id);
     }
   }
-  return ids;
+  return { highlightedIds, dimmedIds };
 });
 
 const hasPinnedTournament = computed(() => hasRealPinnedTournament.value || isTourDemo.value);
@@ -1112,7 +1115,10 @@ onUnmounted(() => {
                 </div>
               </div>
 
-              <div v-if="bracketStore.loading" class="row justify-center q-pa-xl">
+              <div
+                v-if="bracketStore.loading && sourceMatches.length === 0"
+                class="row justify-center q-pa-xl"
+              >
                 <QSpinner color="primary" size="3em" />
               </div>
 
@@ -1155,9 +1161,8 @@ onUnmounted(() => {
               <BracketTreeView
                 v-else-if="viewMode === 'bracket'"
                 :matches="bracketStore.matches"
-                :highlighted-ids="bracketHighlightedIds"
-                :dimmed-ids="bracketDimmedIds"
-                :availability-by-match-id="availabilityByMatchId"
+                :highlighted-ids="bracketFilterState.highlightedIds"
+                :dimmed-ids="bracketFilterState.dimmedIds"
                 :new-playable-match-ids="newPlayableMatchIdSet"
               />
             </template>
