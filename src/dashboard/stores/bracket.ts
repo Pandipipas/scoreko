@@ -491,6 +491,11 @@ export const useBracketStore = defineStore('bracket', () => {
   let groupsFetchSeq = 0;
   let setsFetchSeq = 0;
   let streamQueueFetchSeq = 0;
+  let standingsFetchSeq = 0;
+  let detailsFetchSeq = 0;
+  let phaseSeedsFetchSeq = 0;
+  let participantsFetchSeq = 0;
+  let bracketSwitchSeq = 0;
 
   const fetchTournamentStations = async (options?: {
     silent?: boolean;
@@ -958,11 +963,14 @@ export const useBracketStore = defineStore('bracket', () => {
   const fetchStartggStandings = async (eventId?: string) => {
     const targetEventId = eventId || startggEventId.value || attached.value.startggEventId;
     if (!targetEventId) return;
+    const ctx = contextGen;
+    const seq = ++standingsFetchSeq;
     await runBracketAction(
       async () => {
         const fetched: BracketStanding[] = await appBridge.sendMessage('startgg:fetchStandings', {
           eventId: targetEventId,
         });
+        if (ctx !== contextGen || seq !== standingsFetchSeq) return;
         standings.value = fetched;
         const slug = startggTournamentSlug.value || attached.value.tournamentSlug || '';
         if (slug && fetched.length > 0) {
@@ -992,11 +1000,14 @@ export const useBracketStore = defineStore('bracket', () => {
   const fetchChallongeStandings = async (slug?: string) => {
     const targetSlug = slug || challongeTournamentSlug.value || attached.value.tournamentSlug;
     if (!targetSlug) return;
+    const ctx = contextGen;
+    const seq = ++standingsFetchSeq;
     await runBracketAction(
       async () => {
         const fetched: BracketStanding[] = await appBridge.sendMessage('challonge:fetchStandings', {
           slug: targetSlug,
         });
+        if (ctx !== contextGen || seq !== standingsFetchSeq) return;
         standings.value = fetched;
         if (fetched.length > 0) {
           void usePlayerHistoryStore().recordStandingsSnapshot({
@@ -1026,6 +1037,8 @@ export const useBracketStore = defineStore('bracket', () => {
   const fetchStartggTournamentDetails = async (slug?: string, options?: { silent?: boolean }) => {
     const targetSlug = slug || startggTournamentSlug.value || attached.value.tournamentSlug;
     if (!targetSlug) return null;
+    const ctx = contextGen;
+    const seq = ++detailsFetchSeq;
     return runBracketAction(
       async () => {
         const details: StartGGTournamentDetails = await appBridge.sendMessage(
@@ -1034,6 +1047,7 @@ export const useBracketStore = defineStore('bracket', () => {
             slug: targetSlug,
           },
         );
+        if (ctx !== contextGen || seq !== detailsFetchSeq) return null;
         startggDetails.value = details;
         return details;
       },
@@ -1048,6 +1062,8 @@ export const useBracketStore = defineStore('bracket', () => {
   const fetchChallongeTournamentDetails = async (slug?: string, options?: { silent?: boolean }) => {
     const targetSlug = slug || challongeTournamentSlug.value || attached.value.tournamentSlug;
     if (!targetSlug) return null;
+    const ctx = contextGen;
+    const seq = ++detailsFetchSeq;
     return runBracketAction(
       async () => {
         const details: ChallongeTournamentDetails = await appBridge.sendMessage(
@@ -1056,6 +1072,7 @@ export const useBracketStore = defineStore('bracket', () => {
             slug: targetSlug,
           },
         );
+        if (ctx !== contextGen || seq !== detailsFetchSeq) return null;
         challongeDetails.value = details;
         return details;
       },
@@ -1073,11 +1090,14 @@ export const useBracketStore = defineStore('bracket', () => {
       phaseSeeds.value = [];
       return [];
     }
+    const ctx = contextGen;
+    const seq = ++phaseSeedsFetchSeq;
     const result = await runBracketAction(
       async () => {
         const fetched: PhaseSeedEntry[] = await appBridge.sendMessage('startgg:fetchPhaseSeeds', {
           phaseId: targetPhaseId,
         });
+        if (ctx !== contextGen || seq !== phaseSeedsFetchSeq) return phaseSeeds.value;
         phaseSeeds.value = Array.isArray(fetched) ? fetched : [];
         return phaseSeeds.value;
       },
@@ -1179,6 +1199,13 @@ export const useBracketStore = defineStore('bracket', () => {
     if (match.player2 && Number.isFinite(p2Score)) {
       match.player2 = { ...match.player2, score: p2Score };
     }
+  };
+
+  const applyResetToMatch = (match: BracketSet) => {
+    match.state = 'pending';
+    match.winnerId = undefined;
+    if (match.player1) match.player1 = { ...match.player1, score: null };
+    if (match.player2) match.player2 = { ...match.player2, score: null };
   };
 
   const refreshActiveBracket = async (options?: {
@@ -1468,15 +1495,23 @@ export const useBracketStore = defineStore('bracket', () => {
           });
         }
 
-        if (match) {
-          match.state = 'pending';
-          match.winnerId = undefined;
-          if (match.player1) match.player1.score = null;
-          if (match.player2) match.player2.score = null;
+        if (match) applyResetToMatch(match);
+        if (activeMatchSnapshot.value?.id === matchId) {
+          applyResetToMatch(activeMatchSnapshot.value);
+        }
+        for (const item of streamQueue.value) {
+          for (const sqSet of item.sets ?? []) {
+            if (sqSet.id === matchId) {
+              sqSet.state = 'pending';
+            }
+          }
         }
 
-        if (provider.value === 'startgg' && startggGroupId.value) {
-          debouncedFetchStartggSets(startggGroupId.value);
+        if (provider.value === 'startgg') {
+          if (startggGroupId.value) debouncedFetchStartggSets(startggGroupId.value);
+          if (startggTournamentSlug.value || attached.value.tournamentSlug) {
+            void fetchStartggStreamQueue(undefined, { silent: true });
+          }
         } else if (provider.value === 'challonge' && challongeTournamentSlug.value) {
           debouncedFetchChallongeMatches(challongeTournamentSlug.value);
         }
@@ -1630,6 +1665,9 @@ export const useBracketStore = defineStore('bracket', () => {
     syncCurrentPresetMetadata: (name) => syncCurrentPresetMetadata(name),
     removeSavedTournament: (key) => removeSavedTournament(key),
     detachTournament: () => detachTournament(),
+    getContextGen: () => contextGen,
+    nextParticipantsSeq: () => ++participantsFetchSeq,
+    getParticipantsSeq: () => participantsFetchSeq,
   });
 
   const upsertSavedTournament = (
@@ -1803,12 +1841,20 @@ export const useBracketStore = defineStore('bracket', () => {
 
   const switchStartggEvent = async (eventId: string) => {
     if (!eventId || provider.value !== 'startgg') return;
+    const ctx = contextGen;
+    const switchSeq = ++bracketSwitchSeq;
+    debouncedFetchStartggSets.cancel();
     activeMatchId.value = null;
     activeMatchSnapshot.value = null;
     knownPlayableIds = null;
     newPlayableMatchIds.value = [];
+    standings.value = [];
+    standingsFetchSeq += 1;
+    phaseSeeds.value = [];
+    phaseSeedsFetchSeq += 1;
 
     await fetchStartggPhases(eventId, { autoSelectFirst: true });
+    if (ctx !== contextGen || switchSeq !== bracketSwitchSeq) return;
 
     if (attached.value.provider === 'startgg') {
       attached.value = {
@@ -1824,10 +1870,16 @@ export const useBracketStore = defineStore('bracket', () => {
 
   const switchStartggPhase = async (phaseId: string) => {
     if (!phaseId || provider.value !== 'startgg') return;
+    const ctx = contextGen;
+    const switchSeq = ++bracketSwitchSeq;
+    debouncedFetchStartggSets.cancel();
     knownPlayableIds = null;
     newPlayableMatchIds.value = [];
+    phaseSeeds.value = [];
+    phaseSeedsFetchSeq += 1;
 
     await fetchStartggGroups(phaseId, { autoSelectFirst: true });
+    if (ctx !== contextGen || switchSeq !== bracketSwitchSeq) return;
 
     if (attached.value.provider === 'startgg') {
       attached.value = {
@@ -1841,10 +1893,14 @@ export const useBracketStore = defineStore('bracket', () => {
 
   const switchStartggGroup = async (groupId: string) => {
     if (!groupId || provider.value !== 'startgg') return;
+    const ctx = contextGen;
+    const switchSeq = ++bracketSwitchSeq;
+    debouncedFetchStartggSets.cancel();
     knownPlayableIds = null;
     newPlayableMatchIds.value = [];
 
     await fetchStartggSets(groupId);
+    if (ctx !== contextGen || switchSeq !== bracketSwitchSeq) return;
 
     if (attached.value.provider === 'startgg') {
       attached.value = {
@@ -1985,12 +2041,16 @@ export const useBracketStore = defineStore('bracket', () => {
         if (newAttached.provider === 'challonge') {
           fetchChallongeMatches(newAttached.tournamentSlug);
         } else if (newAttached.provider === 'startgg') {
+          const ctx = contextGen;
           fetchStartggEvents(newAttached.tournamentSlug).then(async () => {
+            if (ctx !== contextGen) return;
             if (newAttached.startggEventId && startggEventId.value !== newAttached.startggEventId) {
               await fetchStartggPhases(newAttached.startggEventId);
+              if (ctx !== contextGen) return;
             }
             if (newAttached.startggPhaseId && startggPhaseId.value !== newAttached.startggPhaseId) {
               await fetchStartggGroups(newAttached.startggPhaseId);
+              if (ctx !== contextGen) return;
             }
             if (newAttached.startggGroupId && startggGroupId.value !== newAttached.startggGroupId) {
               debouncedFetchStartggSets(newAttached.startggGroupId);

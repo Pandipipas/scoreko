@@ -32,6 +32,9 @@ export interface ChallongeActionsContext {
   syncCurrentPresetMetadata: (tournamentName?: string) => void;
   removeSavedTournament: (key: string) => void;
   detachTournament: () => void;
+  getContextGen: () => number;
+  nextParticipantsSeq: () => number;
+  getParticipantsSeq: () => number;
 }
 
 export function createChallongeBracketActions(ctx: ChallongeActionsContext) {
@@ -77,8 +80,9 @@ export function createChallongeBracketActions(ctx: ChallongeActionsContext) {
     return ok === true;
   };
 
-  const updateChallongeTournament = (slug: string, params: UpdateTournamentParams) =>
-    ctx.runBracketAction(
+  const updateChallongeTournament = (slug: string, params: UpdateTournamentParams) => {
+    const gen = ctx.getContextGen();
+    return ctx.runBracketAction(
       async () => {
         const updated: ChallongeTournamentDetails = await appBridge.sendMessage(
           'challonge:updateTournament',
@@ -87,6 +91,7 @@ export function createChallongeBracketActions(ctx: ChallongeActionsContext) {
             ...params,
           },
         );
+        if (gen !== ctx.getContextGen()) return updated;
         ctx.challongeDetails.value = updated;
         if (updated.name) {
           ctx.syncCurrentPresetMetadata(updated.name);
@@ -100,6 +105,7 @@ export function createChallongeBracketActions(ctx: ChallongeActionsContext) {
         errorFallback: t('challongeUpdateFailed'),
       },
     );
+  };
 
   const deleteChallongeTournament = async (slug: string): Promise<boolean> => {
     const ok = await ctx.runBracketAction(
@@ -129,10 +135,15 @@ export function createChallongeBracketActions(ctx: ChallongeActionsContext) {
     payload: Record<string, unknown>,
     errorFallback: string,
     options?: { successMsg?: string; afterSuccess?: () => void },
-  ): Promise<ImportedPlayer[] | null> =>
-    ctx.runBracketAction(
+  ): Promise<ImportedPlayer[] | null> => {
+    const gen = ctx.getContextGen();
+    const seq = ctx.nextParticipantsSeq();
+    return ctx.runBracketAction(
       async () => {
         const players: ImportedPlayer[] = await appBridge.sendMessage(method, payload);
+        if (gen !== ctx.getContextGen() || seq !== ctx.getParticipantsSeq()) {
+          return ctx.challongeParticipants.value;
+        }
         ctx.challongeParticipants.value = Array.isArray(players) ? players : [];
         if (options?.successMsg) ctx.notifySuccess(options.successMsg);
         options?.afterSuccess?.();
@@ -140,6 +151,7 @@ export function createChallongeBracketActions(ctx: ChallongeActionsContext) {
       },
       { loadingRef: ctx.loadingParticipants, setGlobalError: true, errorFallback },
     );
+  };
 
   const fetchChallongeParticipants = (slug: string) =>
     runChallongeParticipantsAction(
