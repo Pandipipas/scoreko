@@ -300,19 +300,23 @@ describe('usePlayersStore tournament participation, expiration, merge safety, an
       isInActiveTournament: true,
       tournamentName: 'EVO 2026',
       isTournamentOnly: true,
+      searchText: 'chun-li\0evo 2026',
     });
     expect(options[1]).toMatchObject({
       isInActiveTournament: true,
       tournamentName: 'EVO 2026',
       isTournamentOnly: false,
+      searchText: 'zangief\0evo 2026',
     });
     expect(options[2]).toMatchObject({
       isInActiveTournament: false,
       tournamentName: 'Local Weekly',
+      searchText: 'ken\0local weekly',
     });
     expect(options[3]).toMatchObject({
       isInActiveTournament: false,
       tournamentName: null,
+      searchText: 'akuma',
     });
   });
 
