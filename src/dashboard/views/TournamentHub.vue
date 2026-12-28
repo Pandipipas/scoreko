@@ -49,32 +49,6 @@ const { notifySuccess, notifyError, notifyInfo } = useNotify();
 const { startgg, challonge } = useProviderIntegrations(playersStore);
 
 watch(
-  () => startgg.selectedTournamentSlug,
-  (slug) => {
-    if (
-      slug &&
-      bracketStore.provider === 'startgg' &&
-      bracketStore.startggTournamentSlug !== slug
-    ) {
-      bracketStore.fetchStartggEvents(slug);
-    }
-  },
-);
-
-watch(
-  () => challonge.selectedTournamentSlug,
-  (slug) => {
-    if (
-      slug &&
-      bracketStore.provider === 'challonge' &&
-      bracketStore.challongeTournamentSlug !== slug
-    ) {
-      bracketStore.fetchChallongeMatches(slug);
-    }
-  },
-);
-
-watch(
   () => bracketStore.startggTournamentSlug,
   (slug) => {
     if (slug && startgg.selectedTournamentSlug !== slug) {
@@ -345,7 +319,7 @@ const canInlineRefresh = computed(
   () =>
     (bracketStore.provider === 'startgg' && Boolean(bracketStore.startggGroupId)) ||
     (bracketStore.provider === 'challonge' &&
-      Boolean(challonge.selectedTournamentSlug || bracketStore.attached.tournamentSlug)),
+      Boolean(bracketStore.challongeTournamentSlug || bracketStore.attached.tournamentSlug)),
 );
 
 const pinnedTournamentName = computed(() => {

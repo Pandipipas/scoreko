@@ -44,8 +44,6 @@ export function createChallongeBracketActions(ctx: ChallongeActionsContext) {
           'challonge:createTournament',
           params,
         );
-        ctx.challongeTournamentSlug.value = created.slug;
-        ctx.provider.value = 'challonge';
         ctx.notifySuccess(t('challongeCreateSuccess'));
         return created;
       },

@@ -1201,8 +1201,11 @@ export const useBracketStore = defineStore('bracket', () => {
         tasks.push(fetchTournamentStations({ silent: true, provider: 'startgg' }));
       }
       await Promise.all(tasks);
-    } else if (provider.value === 'challonge' && challongeTournamentSlug.value) {
-      await fetchChallongeMatches(challongeTournamentSlug.value, { silent });
+    } else if (provider.value === 'challonge') {
+      const slug = challongeTournamentSlug.value || attached.value.tournamentSlug;
+      if (slug) {
+        await fetchChallongeMatches(slug, { silent });
+      }
     }
   };
 
@@ -1729,6 +1732,75 @@ export const useBracketStore = defineStore('bracket', () => {
     notifySuccess(t('bracketAttachSuccess'));
   };
 
+  const resetTransientTournamentState = () => {
+    contextGen += 1;
+    debouncedFetchStartggSets.cancel();
+    debouncedFetchChallongeMatches.cancel();
+    activeMatchId.value = null;
+    activeMatchSnapshot.value = null;
+    activeMatchStartedAt.value = null;
+    persistStorageValue(LS_KEYS.ACTIVE_MATCH_STARTED_AT, null);
+    knownPlayableIds = null;
+    knownStreamQueueIds = null;
+    newPlayableMatchIds.value = [];
+    newStreamQueueSetIds.value = [];
+    selectedStationFilter.value = STATION_FILTER_ALL;
+    streamQueue.value = [];
+    standings.value = [];
+    tournamentStations.value = [];
+    challongeDetails.value = null;
+    startggDetails.value = null;
+    phaseSeeds.value = [];
+    challongeParticipants.value = [];
+  };
+
+  const pinTournament = (input: {
+    provider: 'startgg' | 'challonge';
+    slug: string;
+    name?: string;
+    startgg?: {
+      events: BracketEvent[];
+      phases: BracketPhase[];
+      groups: BracketPhaseGroup[];
+      eventId: string;
+      phaseId: string;
+      groupId: string;
+    };
+  }) => {
+    resetTransientTournamentState();
+    matches.value = [];
+    provider.value = input.provider;
+
+    if (input.provider === 'startgg') {
+      challongeTournamentSlug.value = '';
+      startggTournamentSlug.value = input.slug;
+      events.value = input.startgg?.events ?? [];
+      phases.value = input.startgg?.phases ?? [];
+      groups.value = input.startgg?.groups ?? [];
+      startggEventId.value = input.startgg?.eventId ?? '';
+      startggPhaseId.value = input.startgg?.phaseId ?? '';
+      startggGroupId.value = input.startgg?.groupId ?? '';
+      attachTournament(input.name);
+      if (startggGroupId.value) {
+        void fetchStartggSets(startggGroupId.value);
+      }
+      void fetchStartggStreamQueue(input.slug, { silent: true });
+      void fetchTournamentStations({ silent: true, provider: 'startgg', slug: input.slug });
+      void fetchStartggTournamentDetails(input.slug, { silent: true });
+    } else {
+      startggTournamentSlug.value = '';
+      startggEventId.value = '';
+      startggPhaseId.value = '';
+      startggGroupId.value = '';
+      events.value = [];
+      phases.value = [];
+      groups.value = [];
+      challongeTournamentSlug.value = input.slug;
+      attachTournament(input.name);
+      void fetchChallongeMatches(input.slug);
+    }
+  };
+
   const switchStartggEvent = async (eventId: string) => {
     if (!eventId || provider.value !== 'startgg') return;
     activeMatchId.value = null;
@@ -1784,23 +1856,8 @@ export const useBracketStore = defineStore('bracket', () => {
   };
 
   const quickSwitchTournament = async (entry: SavedTournamentEntry) => {
-    const switchCtx = ++contextGen;
-    debouncedFetchStartggSets.cancel();
-    debouncedFetchChallongeMatches.cancel();
-    activeMatchId.value = null;
-    activeMatchSnapshot.value = null;
-    knownPlayableIds = null;
-    knownStreamQueueIds = null;
-    newPlayableMatchIds.value = [];
-    newStreamQueueSetIds.value = [];
-    selectedStationFilter.value = STATION_FILTER_ALL;
-    streamQueue.value = [];
-    standings.value = [];
-    tournamentStations.value = [];
-    challongeDetails.value = null;
-    startggDetails.value = null;
-    phaseSeeds.value = [];
-    challongeParticipants.value = [];
+    resetTransientTournamentState();
+    const switchCtx = contextGen;
     provider.value = entry.provider;
 
     if (entry.provider === 'challonge') {
@@ -1884,26 +1941,8 @@ export const useBracketStore = defineStore('bracket', () => {
   };
 
   const detachTournament = () => {
-    contextGen += 1;
-    debouncedFetchStartggSets.cancel();
-    debouncedFetchChallongeMatches.cancel();
-    activeMatchId.value = null;
-    activeMatchSnapshot.value = null;
-    activeMatchStartedAt.value = null;
-    persistStorageValue(LS_KEYS.ACTIVE_MATCH_STARTED_AT, null);
+    resetTransientTournamentState();
     matches.value = [];
-    streamQueue.value = [];
-    standings.value = [];
-    tournamentStations.value = [];
-    challongeDetails.value = null;
-    startggDetails.value = null;
-    phaseSeeds.value = [];
-    challongeParticipants.value = [];
-    knownPlayableIds = null;
-    knownStreamQueueIds = null;
-    newStreamQueueSetIds.value = [];
-    newPlayableMatchIds.value = [];
-    selectedStationFilter.value = STATION_FILTER_ALL;
     attached.value = {
       provider: null,
       tournamentSlug: null,
@@ -2065,6 +2104,7 @@ export const useBracketStore = defineStore('bracket', () => {
     markMatchInProgress,
     attached,
     attachTournament,
+    pinTournament,
     detachTournament,
   };
 });
