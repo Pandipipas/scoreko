@@ -125,7 +125,15 @@ const handleFileChosen = async (event: Event) => {
 const importPreviewStats = computed(() => {
   if (!parsedBackup.value) return null;
   const incomingEntries = Object.entries(parsedBackup.value.players);
-  const existingEntries = Object.entries(props.players);
+
+  const startggIds = new Set<string>();
+  const challongeIds = new Set<string>();
+  const coreTags = new Set<string>();
+  for (const ex of Object.values(props.players)) {
+    if (ex.startggId) startggIds.add(ex.startggId);
+    if (ex.challongeId) challongeIds.add(ex.challongeId);
+    coreTags.add(getCoreTag(ex.gamertag));
+  }
 
   let newCount = 0;
   let existingCount = 0;
@@ -133,10 +141,9 @@ const importPreviewStats = computed(() => {
   for (const [id, p] of incomingEntries) {
     const matchesExisting =
       Boolean(props.players[id]) ||
-      (Boolean(p.startggId) && existingEntries.some(([, ex]) => ex.startggId === p.startggId)) ||
-      (Boolean(p.challongeId) &&
-        existingEntries.some(([, ex]) => ex.challongeId === p.challongeId)) ||
-      existingEntries.some(([, ex]) => getCoreTag(ex.gamertag) === getCoreTag(p.gamertag));
+      (Boolean(p.startggId) && startggIds.has(p.startggId!)) ||
+      (Boolean(p.challongeId) && challongeIds.has(p.challongeId!)) ||
+      coreTags.has(getCoreTag(p.gamertag));
 
     if (matchesExisting) existingCount++;
     else newCount++;
