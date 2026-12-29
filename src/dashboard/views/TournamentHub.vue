@@ -207,7 +207,7 @@ const bracketFilterState = computed(() => {
   }
 
   const visibleIds = filterActive ? new Set(filteredMatches.value.map((m) => m.id)) : null;
-  for (const match of bracketStore.matches) {
+  for (const match of sourceMatches.value) {
     const matchesSearch = searchActive ? isMatchHighlighted(match) : true;
     if (searchActive && matchesSearch) {
       highlightedIds.add(match.id);
@@ -1147,7 +1147,7 @@ onUnmounted(() => {
 
               <div v-else-if="viewMode === 'grid'" class="match-grid-container q-mt-sm">
                 <div
-                  v-if="bracketStore.matches.length > 0 && gridMatches.length === 0"
+                  v-if="sourceMatches.length > 0 && gridMatches.length === 0"
                   class="text-grey-6 q-pa-md text-center full-width"
                 >
                   {{ t('quickMatchesNoSearchResults') }}
@@ -1163,7 +1163,7 @@ onUnmounted(() => {
 
               <BracketTreeView
                 v-else-if="viewMode === 'bracket'"
-                :matches="bracketStore.matches"
+                :matches="[...sourceMatches]"
                 :highlighted-ids="bracketFilterState.highlightedIds"
                 :dimmed-ids="bracketFilterState.dimmedIds"
                 :new-playable-match-ids="newPlayableMatchIdSet"
