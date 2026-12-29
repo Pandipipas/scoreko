@@ -1,10 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
-import {
-  calculatePreviewLayout,
-  type GraphicConfig,
-  type PreviewBackdrop,
-} from '@/shared/graphics';
+import { computed } from 'vue';
+import { type GraphicConfig, type PreviewBackdrop } from '@/shared/graphics';
+import { useOverlayPreview } from '../../composables/useOverlayPreview';
 import { t } from '../../i18n';
 import GraphicBackdropSwitcher from './GraphicBackdropSwitcher.vue';
 
@@ -37,49 +34,25 @@ const emit = defineEmits<{
   'open-browser': [];
 }>();
 
-const stageWidth = ref(960);
-const reloadKey = ref(0);
-const isIframeLoading = ref(true);
-
 const showIngameImage = computed(
   () => props.backdrop === 'ingame' && props.ingameAvailable && Boolean(props.backdropImageUrl),
 );
 
-const layout = computed(() => {
-  if (!props.graphic) return null;
-  return calculatePreviewLayout(stageWidth.value, props.graphic, 'full');
+const {
+  reloadKey,
+  isIframeLoading,
+  iframeUrl,
+  layout,
+  stageContentStyle,
+  onStageResize,
+  reloadPreview,
+} = useOverlayPreview({
+  graphic: () => props.graphic,
+  url: () => props.url,
+  previewUrl: () => props.previewUrl,
+  visible: () => props.modelValue,
+  initialStageWidth: 960,
 });
-
-const stageContentStyle = computed(() => {
-  if (!layout.value) return undefined;
-  return {
-    width: `${layout.value.iframeWidth}px`,
-    height: `${layout.value.iframeHeight}px`,
-    transform: `translate(${layout.value.translateX}px, ${layout.value.translateY}px) scale(${layout.value.scale})`,
-  };
-});
-
-const onStageResize = (size: { width: number; height: number }) => {
-  if (size.width > 0) {
-    stageWidth.value = size.width;
-  }
-};
-
-const reloadPreview = () => {
-  isIframeLoading.value = true;
-  reloadKey.value += 1;
-};
-
-const iframeUrl = computed(() => props.previewUrl || props.url);
-
-watch(
-  () => [props.modelValue, iframeUrl.value] as const,
-  ([open]) => {
-    if (open) {
-      isIframeLoading.value = true;
-    }
-  },
-);
 </script>
 
 <template>

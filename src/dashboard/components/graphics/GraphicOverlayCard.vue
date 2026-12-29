@@ -1,11 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
-import {
-  calculatePreviewLayout,
-  type GraphicConfig,
-  type PreviewBackdrop,
-  type PreviewMode,
-} from '@/shared/graphics';
+import { computed, ref } from 'vue';
+import { type GraphicConfig, type PreviewBackdrop, type PreviewMode } from '@/shared/graphics';
+import { useOverlayPreview } from '../../composables/useOverlayPreview';
 import { t } from '../../i18n';
 import GraphicBackdropSwitcher from './GraphicBackdropSwitcher.vue';
 
@@ -54,9 +50,6 @@ const emit = defineEmits<{
 }>();
 
 const previewMode = ref<PreviewMode>(props.graphic.focusCrop ? 'focus' : 'full');
-const stageWidth = ref(560);
-const reloadKey = ref(0);
-const isIframeLoading = ref(true);
 
 const showIngameImage = computed(
   () => props.backdrop === 'ingame' && props.ingameAvailable && Boolean(props.backdropImageUrl),
@@ -71,37 +64,22 @@ const activeSkinLabel = computed(() => {
   return match?.label ?? props.skinOptions[0]?.label ?? props.skinValue;
 });
 
-const previewLayout = computed(() =>
-  calculatePreviewLayout(stageWidth.value, props.graphic, previewMode.value),
-);
-
-const stageContentStyle = computed(() => ({
-  width: `${previewLayout.value.iframeWidth}px`,
-  height: `${previewLayout.value.iframeHeight}px`,
-  transform: `translate(${previewLayout.value.translateX}px, ${previewLayout.value.translateY}px) scale(${previewLayout.value.scale})`,
-}));
-
-const onStageResize = (size: { width: number; height: number }) => {
-  if (size.width > 0) {
-    stageWidth.value = size.width;
-  }
-};
-
-const reloadPreview = () => {
-  isIframeLoading.value = true;
-  reloadKey.value += 1;
-};
-
-const iframeUrl = computed(() => props.previewUrl || props.url);
-
-watch(
-  () => [props.previewVisible, iframeUrl.value] as const,
-  ([visible]) => {
-    if (visible) {
-      isIframeLoading.value = true;
-    }
-  },
-);
+const {
+  reloadKey,
+  isIframeLoading,
+  iframeUrl,
+  layout: previewLayout,
+  stageContentStyle,
+  onStageResize,
+  reloadPreview,
+} = useOverlayPreview({
+  graphic: () => props.graphic,
+  url: () => props.url,
+  previewUrl: () => props.previewUrl,
+  visible: () => props.previewVisible,
+  mode: () => previewMode.value,
+  initialStageWidth: 560,
+});
 </script>
 
 <template>
@@ -184,7 +162,7 @@ watch(
         <div
           class="preview-container border-subtle-bottom"
           :class="`preview-backdrop--${backdrop}`"
-          :style="{ height: `${previewLayout.containerHeight}px` }"
+          :style="previewLayout ? { height: `${previewLayout.containerHeight}px` } : undefined"
         >
           <QResizeObserver @resize="onStageResize" />
           <img
