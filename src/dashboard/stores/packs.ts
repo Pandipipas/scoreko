@@ -322,7 +322,7 @@ export const usePacksStore = defineStore('packs', () => {
   async function downloadPack(packId: string): Promise<boolean> {
     const name = getDisplayName(packId);
     try {
-      await appBridge.sendMessage('downloadPack', packId);
+      await appBridge.sendMessage('downloadPack', packId, { timeoutMs: 0 });
       notifySuccess(t('packsDownloadCompleted', { name }));
       return true;
     } catch (err) {
@@ -350,7 +350,7 @@ export const usePacksStore = defineStore('packs', () => {
   async function updatePack(packId: string): Promise<boolean> {
     const name = getDisplayName(packId);
     try {
-      await appBridge.sendMessage('updatePack', packId);
+      await appBridge.sendMessage('updatePack', packId, { timeoutMs: 0 });
       reloadInstalledManifest(packId);
       void fetchStorageInfo();
       notifySuccess(t('packsUpdateCompleted', { name }));
@@ -367,7 +367,7 @@ export const usePacksStore = defineStore('packs', () => {
   async function repairPack(packId: string): Promise<boolean> {
     const name = getDisplayName(packId);
     try {
-      await appBridge.sendMessage('repairPack', packId);
+      await appBridge.sendMessage('repairPack', packId, { timeoutMs: 0 });
       reloadInstalledManifest(packId);
       void fetchStorageInfo();
       void verifyPackIntegrity(packId, { silent: true });

@@ -12,8 +12,16 @@ export interface Replicant<T> {
   save: (immediate?: boolean) => void;
 }
 
+export interface SendMessageOptions {
+  timeoutMs?: number;
+}
+
 export interface BridgeClient {
-  sendMessage: <T = unknown>(messageName: string, data?: unknown) => Promise<T>;
+  sendMessage: <T = unknown>(
+    messageName: string,
+    data?: unknown,
+    options?: SendMessageOptions,
+  ) => Promise<T>;
 }
 
 interface RpcResponsePayload<T = unknown> {
@@ -546,7 +554,19 @@ export function useReplicant<T>(name: string, options?: UseReplicantOptions<T>):
   return replicant;
 }
 
-async function sendMessageImpl<T = unknown>(messageName: string, payload?: unknown): Promise<T> {
+const DEFAULT_RPC_TIMEOUT_MS = 30_000;
+
+async function sendMessageImpl<T = unknown>(
+  messageName: string,
+  payload?: unknown,
+  options?: SendMessageOptions,
+): Promise<T> {
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
+  const signal =
+    timeoutMs > 0 && typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+      ? AbortSignal.timeout(timeoutMs)
+      : undefined;
+
   try {
     const response = await fetch('/api/rpc', {
       method: 'POST',
@@ -555,6 +575,7 @@ async function sendMessageImpl<T = unknown>(messageName: string, payload?: unkno
         method: messageName,
         params: payload === undefined ? null : payload,
       }),
+      ...(signal ? { signal } : {}),
     });
 
     let body: RpcResponsePayload<T> | null = null;
@@ -572,9 +593,13 @@ async function sendMessageImpl<T = unknown>(messageName: string, payload?: unkno
 
     return body.data as T;
   } catch (err) {
-    throw err instanceof BridgeError
-      ? err
-      : new BridgeError(err instanceof Error ? err.message : String(err));
+    if (err instanceof BridgeError) {
+      throw err;
+    }
+    if (err instanceof Error && err.name === 'TimeoutError') {
+      throw new BridgeError(`RPC "${messageName}" timed out after ${timeoutMs}ms`);
+    }
+    throw new BridgeError(err instanceof Error ? err.message : String(err));
   }
 }
 

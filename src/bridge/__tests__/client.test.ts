@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { handleWsMessage, isEqual, serverSnapshot, useReplicant } from '../client';
+import { appBridge, handleWsMessage, isEqual, serverSnapshot, useReplicant } from '../client';
 
 describe('bridge client', () => {
   beforeEach(() => {
@@ -371,6 +371,34 @@ describe('bridge client', () => {
         vi.resetModules();
         spyError.mockRestore();
       }
+    });
+  });
+
+  describe('appBridge.sendMessage timeout', () => {
+    it('attaches an AbortSignal by default and omits it when timeoutMs is 0', async () => {
+      vi.mocked(fetch).mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, data: 'ok' }),
+      } as Response);
+
+      await appBridge.sendMessage('test:defaultTimeout', { a: 1 });
+      const firstInit = vi.mocked(fetch).mock.calls[0]?.[1];
+      expect(firstInit?.signal).toBeInstanceOf(AbortSignal);
+
+      vi.mocked(fetch).mockClear();
+      await appBridge.sendMessage('test:noTimeout', { a: 1 }, { timeoutMs: 0 });
+      const secondInit = vi.mocked(fetch).mock.calls[0]?.[1];
+      expect(secondInit?.signal).toBeUndefined();
+    });
+
+    it('wraps TimeoutError in a clear BridgeError message', async () => {
+      const timeoutErr = new DOMException('The operation timed out', 'TimeoutError');
+      vi.mocked(fetch).mockRejectedValueOnce(timeoutErr);
+
+      await expect(
+        appBridge.sendMessage('test:slow', null, { timeoutMs: 250 }),
+      ).rejects.toThrow('RPC "test:slow" timed out after 250ms');
     });
   });
 });
