@@ -1,9 +1,12 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+const require = createRequire(import.meta.url);
 const rootDir = path.resolve(fileURLToPath(import.meta.url), '../..');
+const tauriCliPath = require.resolve('@tauri-apps/cli/tauri.js');
 const unsignedConfigRel = path.join('src-tauri', 'tauri.unsigned.conf.json');
 const signingEnvVars = [
   'TAURI_SIGNING_PRIVATE_KEY',
@@ -21,7 +24,7 @@ const hasSigningKey = signingEnvVars.some(
 );
 
 const childEnv = { ...process.env };
-const cliArgs = ['@tauri-apps/cli', 'build', ...passthroughArgs];
+const cliArgs = ['build', ...passthroughArgs];
 
 if (!hasSigningKey) {
   if (!allowUnsigned) {
@@ -45,12 +48,11 @@ if (!hasSigningKey) {
   cliArgs.push('--config', unsignedConfigRel, '--no-sign');
 }
 
-console.log(`$ npx ${cliArgs.join(' ')}`);
-const result = spawnSync('npx', cliArgs, {
+console.log(`$ tauri ${cliArgs.join(' ')}`);
+const result = spawnSync(process.execPath, [tauriCliPath, ...cliArgs], {
   cwd: rootDir,
   stdio: 'inherit',
   env: childEnv,
-  shell: process.platform === 'win32',
 });
 
 if (result.error) {
