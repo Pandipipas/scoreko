@@ -2388,3 +2388,138 @@ async fn startgg_oauth_clears_request_cache_and_keeps_token_on_save_error() {
     let _ = std::fs::remove_dir_all(&temp_root);
     let _ = std::fs::remove_dir_all(&fail_root);
 }
+
+#[tokio::test]
+async fn ws_sync_blocks_sensitive_replicants_broadcasts_updates_and_handles_ping_pong() {
+    use futures_util::{SinkExt, StreamExt};
+    use std::time::Duration;
+    use tokio_tungstenite::connect_async;
+    use tokio_tungstenite::tungstenite::Message;
+
+    let (state, temp_root) = create_test_state("ws_sync");
+    state
+        .token_store
+        .set_token("startgg", "super_secret_token")
+        .unwrap();
+
+    let addr = spawn_server(state.clone()).await.unwrap();
+    let ws_url = format!("ws://{}/ws", addr);
+
+    let (mut ws1, _) = connect_async(&ws_url).await.unwrap();
+    let (mut ws2, _) = connect_async(&ws_url).await.unwrap();
+
+    async fn next_json(
+        ws: &mut tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        >,
+    ) -> Value {
+        let msg = tokio::time::timeout(Duration::from_secs(3), ws.next())
+            .await
+            .expect("timed out waiting for WS message")
+            .expect("WS stream ended")
+            .expect("WS frame error");
+        match msg {
+            Message::Text(text) => serde_json::from_str::<Value>(text.as_str()).unwrap(),
+            other => panic!("expected text frame, got {:?}", other),
+        }
+    }
+
+    let init1 = next_json(&mut ws1).await;
+    let init2 = next_json(&mut ws2).await;
+    for init in [&init1, &init2] {
+        assert_eq!(init.get("type"), Some(&json!("init")));
+        let reps = init.get("replicants").and_then(Value::as_object).unwrap();
+        assert!(reps.contains_key("scoreboard"));
+        assert!(!reps.contains_key("integration_tokens"));
+    }
+
+    ws1.send(Message::Text(
+        json!({ "type": "replicant:get", "name": "integration_tokens" })
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+    let get_err = next_json(&mut ws1).await;
+    assert_eq!(get_err.get("type"), Some(&json!("error")));
+    assert_eq!(
+        get_err.get("error"),
+        Some(&json!("Forbidden: Replicant access denied"))
+    );
+
+    ws1.send(Message::Text(
+        json!({ "type": "replicant:set", "name": "packsConfig", "value": {} })
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+    let set_err = next_json(&mut ws1).await;
+    assert_eq!(set_err.get("type"), Some(&json!("error")));
+    assert_eq!(
+        set_err.get("error"),
+        Some(&json!("Forbidden: Replicant cannot be modified externally"))
+    );
+
+    ws1.send(Message::Text(
+        json!({ "type": "replicant:reset", "name": "integration_tokens" })
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+    let reset_err = next_json(&mut ws1).await;
+    assert_eq!(reset_err.get("type"), Some(&json!("error")));
+    assert_eq!(
+        reset_err.get("error"),
+        Some(&json!("Forbidden: Replicant cannot be modified externally"))
+    );
+
+    let mut scoreboard = state.replicants.get("scoreboard").unwrap();
+    scoreboard
+        .as_object_mut()
+        .unwrap()
+        .insert("leftScore".to_string(), json!(3));
+    ws1.send(Message::Text(
+        json!({ "type": "replicant:set", "name": "scoreboard", "value": scoreboard })
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+
+    let update_on_ws2 = next_json(&mut ws2).await;
+    assert_eq!(update_on_ws2.get("type"), Some(&json!("replicant:update")));
+    assert_eq!(update_on_ws2.get("name"), Some(&json!("scoreboard")));
+    assert_eq!(
+        update_on_ws2.get("value").and_then(|v| v.get("leftScore")),
+        Some(&json!(3))
+    );
+    assert_eq!(
+        state.replicants.get("scoreboard").unwrap().get("leftScore"),
+        Some(&json!(3))
+    );
+
+    // drain ws1's own broadcast before checking ping/pong
+    let _ = next_json(&mut ws1).await;
+
+    ws1.send(Message::Text(json!({ "type": "ping" }).to_string().into()))
+        .await
+        .unwrap();
+    let pong_json = next_json(&mut ws1).await;
+    assert_eq!(pong_json, json!({ "type": "pong" }));
+
+    ws1.send(Message::Ping(b"hb".to_vec().into()))
+        .await
+        .unwrap();
+    let pong_frame = tokio::time::timeout(Duration::from_secs(3), ws1.next())
+        .await
+        .expect("timed out waiting for WS pong frame")
+        .expect("WS stream ended")
+        .expect("WS frame error");
+    assert_eq!(pong_frame, Message::Pong(b"hb".to_vec().into()));
+
+    let _ = ws1.close(None).await;
+    let _ = ws2.close(None).await;
+    let _ = std::fs::remove_dir_all(&temp_root);
+}
