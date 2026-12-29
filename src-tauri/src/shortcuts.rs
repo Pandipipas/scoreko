@@ -216,6 +216,9 @@ pub fn parse_global_shortcut_spec(raw: &str) -> Result<(Shortcut, String), Strin
             "shift" => modifiers |= Modifiers::SHIFT,
             "meta" | "cmd" | "command" | "super" => modifiers |= Modifiers::SUPER,
             _ => {
+                if key_code.is_some() {
+                    return Err(format!("Shortcut specifies multiple keys ('{}')", part));
+                }
                 key_code = parse_key_code(part);
                 if key_code.is_none() {
                     return Err(format!("Unsupported key '{}'", part));
@@ -381,18 +384,16 @@ pub fn apply_scoreboard_shortcut_action(
     }
 
     if action == ShortcutAction::ClearScoreboard {
-        if let Some(mut attached) = replicants
-            .get("attachedBracket")
-            .and_then(|v| v.as_object().cloned())
-        {
-            if attached
-                .get("activeMatchId")
-                .is_some_and(|id| !id.is_null())
-            {
-                attached.insert("activeMatchId".to_string(), Value::Null);
-                let _ = replicants.set("attachedBracket", Value::Object(attached));
+        let _ = replicants.mutate("attachedBracket", |val| {
+            if let Some(attached) = val.as_object_mut() {
+                if attached
+                    .get("activeMatchId")
+                    .is_some_and(|id| !id.is_null())
+                {
+                    attached.insert("activeMatchId".to_string(), Value::Null);
+                }
             }
-        }
+        });
     }
 
     Ok(())
@@ -432,7 +433,6 @@ fn format_registration_error(shortcut_label: &str, raw_error: &str) -> String {
 struct ShortcutRuntimeState {
     config: GlobalShortcutsConfig,
     status: GlobalShortcutSyncStatus,
-    registered_shortcuts: Vec<Shortcut>,
     shortcut_actions: HashMap<u32, ShortcutAction>,
     has_synced: bool,
 }
@@ -472,7 +472,6 @@ impl GlobalShortcutService {
                     registered: Vec::new(),
                     errors: BTreeMap::new(),
                 },
-                registered_shortcuts: Vec::new(),
                 shortcut_actions: HashMap::new(),
                 has_synced: false,
             }),
@@ -569,29 +568,21 @@ impl GlobalShortcutService {
 
         self.persist_config(&config);
 
-        let prev_shortcuts: Vec<Shortcut> = {
+        {
             let mut guard = self.state.write();
             guard.config = config.clone();
             guard.shortcut_actions.clear();
-            std::mem::take(&mut guard.registered_shortcuts)
-        };
+        }
 
         if let Some(ref handle) = app_handle_opt {
             #[cfg(desktop)]
             {
-                let manager = handle.global_shortcut();
-                let _ = manager.unregister_all();
-                for sc in prev_shortcuts {
-                    let _ = manager.unregister(sc);
-                }
+                let _ = handle.global_shortcut().unregister_all();
             }
-        } else {
-            let _ = prev_shortcuts;
         }
 
         let mut registered_actions: Vec<String> = Vec::new();
         let mut errors: BTreeMap<String, String> = BTreeMap::new();
-        let mut active_shortcuts: Vec<Shortcut> = Vec::new();
         let mut action_map: HashMap<u32, ShortcutAction> = HashMap::new();
 
         if config.enabled && !config.paused {
@@ -632,7 +623,6 @@ impl GlobalShortcutService {
                             Ok(()) => {
                                 seen_ids.insert(parsed.id(), action);
                                 action_map.insert(parsed.id(), action);
-                                active_shortcuts.push(parsed);
                                 registered_actions.push(action_key.clone());
                             }
                             Err(err) => {
@@ -657,7 +647,6 @@ impl GlobalShortcutService {
                     // no Tauri window handle (e.g. headless tests)
                     seen_ids.insert(parsed.id(), action);
                     action_map.insert(parsed.id(), action);
-                    active_shortcuts.push(parsed);
                     registered_actions.push(action_key.clone());
                 }
             }
@@ -672,7 +661,6 @@ impl GlobalShortcutService {
         };
 
         let mut guard = self.state.write();
-        guard.registered_shortcuts = active_shortcuts;
         guard.shortcut_actions = action_map;
         guard.status = status.clone();
         guard.has_synced = true;
@@ -753,6 +741,8 @@ mod tests {
 
         assert!(parse_global_shortcut_spec("Q").is_err());
         assert!(parse_global_shortcut_spec("Shift+R").is_err());
+        assert!(parse_global_shortcut_spec("Ctrl+A+B").is_err());
+        assert!(parse_global_shortcut_spec("Ctrl+F1+F2").is_err());
     }
 
     #[test]
