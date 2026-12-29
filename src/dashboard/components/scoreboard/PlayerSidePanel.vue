@@ -289,6 +289,8 @@ const handleSaveLocalChanges = () => {
         hide-selected
         fill-input
         options-dense
+        :virtual-scroll-item-size="32"
+        :virtual-scroll-slice-size="20"
         color="primary"
         popup-content-class="glass-panel glass-dropdown"
         class="desk-field"
@@ -317,6 +319,7 @@ const handleSaveLocalChanges = () => {
                   :class="{
                     'player-deck__tournament-pill--active': scope.opt.isInActiveTournament,
                   }"
+                  :title="t('playersParticipatingIn', { tournament: scope.opt.tournamentName })"
                 >
                   <img
                     v-if="scope.opt.source === 'startgg'"
@@ -332,9 +335,6 @@ const handleSaveLocalChanges = () => {
                   />
                   <QIcon v-else name="emoji_events" size="11px" />
                   <span class="player-deck__tournament-name">{{ scope.opt.tournamentName }}</span>
-                  <QTooltip class="glass-tooltip">
-                    {{ t('playersParticipatingIn', { tournament: scope.opt.tournamentName }) }}
-                  </QTooltip>
                 </span>
               </QItemLabel>
             </QItemSection>

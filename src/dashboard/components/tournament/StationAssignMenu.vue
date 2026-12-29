@@ -7,6 +7,7 @@ defineOptions({ name: 'StationAssignMenu' });
 interface Props {
   currentStation?: string;
   presets?: string[];
+  modelValue?: boolean;
   anchor?: string;
   self?: string;
 }
@@ -14,16 +15,19 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), {
   currentStation: '',
   presets: () => ['Main Stream', 'Setup 1', 'Setup 2', 'Setup 3', 'Setup 4'],
+  modelValue: undefined,
   anchor: 'bottom right',
   self: 'top right',
 });
 
 const emit = defineEmits<{
   assign: [stationName: string | null];
+  'update:modelValue': [value: boolean];
+  hide: [];
 }>();
 
 const menuRef = ref<{ hide: () => void } | null>(null);
-const customInput = ref('');
+const customInput = ref(props.currentStation || '');
 
 const mergedPresets = computed(() => {
   const set = new Set(props.presets);
@@ -49,10 +53,14 @@ const submitCustom = () => {
 <template>
   <QMenu
     ref="menuRef"
+    :model-value="modelValue"
+    :no-parent-event="modelValue !== undefined"
     :anchor="anchor as never"
     :self="self as never"
     class="glass-panel"
+    @update:model-value="emit('update:modelValue', $event)"
     @before-show="onBeforeShow"
+    @hide="emit('hide')"
     @click.stop
   >
     <div class="station-popup">

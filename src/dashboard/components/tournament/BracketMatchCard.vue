@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import type { BracketSet } from '@/types';
 import { useBracketStore } from '../../stores/bracket';
 import { t } from '../../i18n';
 import { useConfirmDialog } from '../../composables/useConfirmDialog';
-import { useCoverMatch } from '../../composables/useMatchCoverage';
+import { useMatchCoverage } from '../../composables/useMatchCoverage';
 import { getBusyTooltipParts, type MatchAvailabilityResult } from '../../util/player-availability';
 import MatchReportMenu from './MatchReportMenu.vue';
 import StationAssignMenu from './StationAssignMenu.vue';
@@ -42,17 +42,27 @@ const isNewPlayable = computed(() =>
     : bracketStore.newPlayableMatchIds.includes(props.match.id),
 );
 
-const matchRef = computed(() => props.match);
-const {
-  reportData,
-  isSubmittingReport,
-  openGridReport,
-  setGridScore,
-  stepGridScore,
-  gridWinnerId,
-  submitGridReport,
-  coverMatch,
-} = useCoverMatch(matchRef);
+const { coverMatchSet } = useMatchCoverage();
+const coverMatch = () => coverMatchSet(props.match);
+
+type CardMenuKind = 'station' | 'report' | 'actions';
+const openMenu = ref<CardMenuKind | null>(null);
+const menuVisible = ref(false);
+
+const toggleMenu = (kind: CardMenuKind) => {
+  if (openMenu.value === kind && menuVisible.value) {
+    menuVisible.value = false;
+    return;
+  }
+  openMenu.value = kind;
+  menuVisible.value = true;
+};
+
+const onMenuHide = (kind: CardMenuKind) => {
+  if (openMenu.value === kind) {
+    openMenu.value = null;
+  }
+};
 
 const statusLabel = computed(() =>
   props.match.state === 'completed'
@@ -150,17 +160,19 @@ const promptResetMatch = async () => {
           size="xs"
           icon="desktop_windows"
           :color="stationInfo.stationName ? 'primary' : 'grey-4'"
+          :title="t('stationAssignTooltip')"
+          :aria-label="t('stationAssignTooltip')"
           class="bracket-node-card__btn"
-          @click.stop
+          @click.stop="toggleMenu('station')"
         >
-          <QTooltip class="glass-tooltip">
-            {{ t('stationAssignTooltip') }}
-          </QTooltip>
           <StationAssignMenu
+            v-if="openMenu === 'station'"
+            v-model="menuVisible"
             :current-station="stationInfo.stationName || ''"
             :presets="bracketStore.stationMenuPresets"
             anchor="bottom right"
             self="top right"
+            @hide="onMenuHide('station')"
             @assign="
               (val) => {
                 void bracketStore.setMatchStation(match.id, val);
@@ -176,42 +188,34 @@ const promptResetMatch = async () => {
           size="xs"
           icon="edit"
           color="primary"
+          :title="t('bracketEditMatch')"
+          :aria-label="t('bracketEditMatch')"
           class="bracket-node-card__btn"
-          @click.stop
+          @click.stop="toggleMenu('report')"
         >
-          <QTooltip class="glass-tooltip">
-            {{ t('bracketEditMatch') }}
-          </QTooltip>
           <MatchReportMenu
+            v-if="openMenu === 'report'"
+            v-model="menuVisible"
             :match="match"
-            :p1-score="reportData.p1Score"
-            :p2-score="reportData.p2Score"
-            :derived-winner-id="gridWinnerId"
-            :loading="isSubmittingReport"
             anchor="bottom right"
             self="top right"
-            @before-show="openGridReport"
-            @set-score="setGridScore"
-            @step-score="stepGridScore"
-            @submit="submitGridReport"
+            @hide="onMenuHide('report')"
           />
         </QBtn>
 
         <QBtn
-          v-if="match.state !== 'completed' || bracketStore.activeMatchId === match.id"
+          v-if="match.state !== 'completed' || isMatchActive"
           flat
           round
           dense
           size="xs"
-          :color="bracketStore.activeMatchId === match.id ? 'negative' : 'primary'"
-          :icon="bracketStore.activeMatchId === match.id ? 'close' : 'videocam'"
+          :color="isMatchActive ? 'negative' : 'primary'"
+          :icon="isMatchActive ? 'close' : 'videocam'"
+          :title="isMatchActive ? t('bracketUncover') : t('bracketCover')"
+          :aria-label="isMatchActive ? t('bracketUncover') : t('bracketCover')"
           class="bracket-node-card__btn"
           @click.stop="coverMatch"
-        >
-          <QTooltip class="glass-tooltip">
-            {{ bracketStore.activeMatchId === match.id ? t('bracketUncover') : t('bracketCover') }}
-          </QTooltip>
-        </QBtn>
+        />
 
         <QBtn
           v-if="hasActions"
@@ -221,13 +225,18 @@ const promptResetMatch = async () => {
           size="xs"
           color="grey-4"
           icon="more_vert"
+          :title="t('matchActions')"
+          :aria-label="t('matchActions')"
           class="bracket-node-card__btn"
-          @click.stop
+          @click.stop="toggleMenu('actions')"
         >
-          <QTooltip class="glass-tooltip">
-            {{ t('matchActions') }}
-          </QTooltip>
-          <QMenu class="glass-panel glass-dropdown">
+          <QMenu
+            v-if="openMenu === 'actions'"
+            v-model="menuVisible"
+            no-parent-event
+            class="glass-panel glass-dropdown"
+            @hide="onMenuHide('actions')"
+          >
             <QList dense style="min-width: 190px">
               <QItem
                 v-if="isStartgg && match.state === 'pending' && isPlayable"
@@ -398,11 +407,12 @@ const promptResetMatch = async () => {
           <span v-if="availability?.status === 'ready'" class="card-chip card-chip--ready">
             {{ t('availabilityReady') }}
           </span>
-          <span v-else-if="availability?.status === 'busy'" class="card-chip card-chip--busy">
+          <span
+            v-else-if="availability?.status === 'busy'"
+            class="card-chip card-chip--busy"
+            :title="busyTooltip || undefined"
+          >
             {{ t('availabilityBusy') }}
-            <QTooltip v-if="busyTooltip" class="glass-tooltip">
-              {{ busyTooltip }}
-            </QTooltip>
           </span>
           <span v-if="stationInfo.stationName" class="card-chip card-chip--station">
             {{ stationInfo.stationName }}
@@ -473,17 +483,19 @@ const promptResetMatch = async () => {
           size="sm"
           icon="desktop_windows"
           :color="stationInfo.stationName ? 'primary' : 'grey-4'"
+          :title="t('stationAssignTooltip')"
+          :aria-label="t('stationAssignTooltip')"
           class="match-card__action-btn"
-          @click.stop
+          @click.stop="toggleMenu('station')"
         >
-          <QTooltip class="glass-tooltip">
-            {{ t('stationAssignTooltip') }}
-          </QTooltip>
           <StationAssignMenu
+            v-if="openMenu === 'station'"
+            v-model="menuVisible"
             :current-station="stationInfo.stationName || ''"
             :presets="bracketStore.stationMenuPresets"
             anchor="bottom right"
             self="top right"
+            @hide="onMenuHide('station')"
             @assign="
               (val) => {
                 void bracketStore.setMatchStation(match.id, val);
@@ -499,42 +511,34 @@ const promptResetMatch = async () => {
           size="sm"
           icon="edit"
           color="primary"
+          :title="t('bracketEditMatch')"
+          :aria-label="t('bracketEditMatch')"
           class="match-card__action-btn"
-          @click.stop
+          @click.stop="toggleMenu('report')"
         >
-          <QTooltip class="glass-tooltip">
-            {{ t('bracketEditMatch') }}
-          </QTooltip>
           <MatchReportMenu
+            v-if="openMenu === 'report'"
+            v-model="menuVisible"
             :match="match"
-            :p1-score="reportData.p1Score"
-            :p2-score="reportData.p2Score"
-            :derived-winner-id="gridWinnerId"
-            :loading="isSubmittingReport"
             anchor="bottom right"
             self="top right"
-            @before-show="openGridReport"
-            @set-score="setGridScore"
-            @step-score="stepGridScore"
-            @submit="submitGridReport"
+            @hide="onMenuHide('report')"
           />
         </QBtn>
 
         <QBtn
-          v-if="match.state !== 'completed' || bracketStore.activeMatchId === match.id"
+          v-if="match.state !== 'completed' || isMatchActive"
           flat
           round
           dense
           size="sm"
-          :color="bracketStore.activeMatchId === match.id ? 'negative' : 'primary'"
-          :icon="bracketStore.activeMatchId === match.id ? 'close' : 'videocam'"
+          :color="isMatchActive ? 'negative' : 'primary'"
+          :icon="isMatchActive ? 'close' : 'videocam'"
+          :title="isMatchActive ? t('bracketUncover') : t('bracketCover')"
+          :aria-label="isMatchActive ? t('bracketUncover') : t('bracketCover')"
           class="match-card__action-btn"
           @click.stop="coverMatch"
-        >
-          <QTooltip class="glass-tooltip">
-            {{ bracketStore.activeMatchId === match.id ? t('bracketUncover') : t('bracketCover') }}
-          </QTooltip>
-        </QBtn>
+        />
 
         <QBtn
           v-if="hasActions"
@@ -544,13 +548,18 @@ const promptResetMatch = async () => {
           size="sm"
           color="grey-4"
           icon="more_vert"
+          :title="t('matchActions')"
+          :aria-label="t('matchActions')"
           class="match-card__action-btn"
-          @click.stop
+          @click.stop="toggleMenu('actions')"
         >
-          <QTooltip class="glass-tooltip">
-            {{ t('matchActions') }}
-          </QTooltip>
-          <QMenu class="glass-panel glass-dropdown">
+          <QMenu
+            v-if="openMenu === 'actions'"
+            v-model="menuVisible"
+            no-parent-event
+            class="glass-panel glass-dropdown"
+            @hide="onMenuHide('actions')"
+          >
             <QList dense style="min-width: 190px">
               <QItem
                 v-if="isStartgg && match.state === 'pending' && isPlayable"

@@ -8,6 +8,8 @@ import {
   BRACKET_ROW_GAP,
   buildConnectorPath,
   computeBracketTierLayout,
+  filterVisibleBracketConnectors,
+  filterVisibleBracketNodes,
   type BracketRoundColumn,
 } from '../bracket-layout';
 
@@ -93,5 +95,39 @@ describe('bracket-layout', () => {
     expect(elbow).toContain('M 100 50');
     expect(elbow).toContain('Q ');
     expect(elbow).toContain('L 148 150');
+  });
+
+  it('culls off-screen nodes and connectors in a 128-player winners bracket', () => {
+    const layout = computeBracketTierLayout([
+      makeColumn(1, 64),
+      makeColumn(2, 32),
+      makeColumn(3, 16),
+      makeColumn(4, 8),
+      makeColumn(5, 4),
+      makeColumn(6, 2),
+      makeColumn(7, 1),
+    ]);
+
+    expect(layout.connectors.length).toBe(126);
+    for (const edge of layout.connectors) {
+      expect(edge.minX).toBeLessThanOrEqual(edge.maxX);
+      expect(edge.minY).toBeLessThanOrEqual(edge.maxY);
+    }
+
+    // Top-left viewport showing roughly the first two columns and top ~6 rows
+    const topLeftRect = { minX: 0, maxX: 600, minY: 0, maxY: 700 };
+    const visibleNodes = filterVisibleBracketNodes(layout.columns, topLeftRect);
+    const visibleConnectors = filterVisibleBracketConnectors(layout.connectors, topLeftRect);
+
+    expect(visibleNodes.length).toBeGreaterThan(0);
+    expect(visibleNodes.length).toBeLessThan(20);
+    expect(visibleNodes.every((n) => n.colIndex <= 2)).toBe(true);
+    expect(visibleConnectors.length).toBeGreaterThan(0);
+    expect(visibleConnectors.length).toBeLessThan(20);
+
+    // Viewport outside canvas yields empty results
+    const offscreenRect = { minX: 50_000, maxX: 51_000, minY: 50_000, maxY: 51_000 };
+    expect(filterVisibleBracketNodes(layout.columns, offscreenRect)).toEqual([]);
+    expect(filterVisibleBracketConnectors(layout.connectors, offscreenRect)).toEqual([]);
   });
 });

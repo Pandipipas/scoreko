@@ -1,18 +1,20 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import type { BracketSet } from '@/types';
 import { t } from '../../i18n';
 import { useBracketStore } from '../../stores/bracket';
-import type { MatchAvailabilityResult } from '../../util/player-availability';
 import {
   BRACKET_CARD_HEIGHT,
   BRACKET_CARD_WIDTH,
   BRACKET_HEADER_HEIGHT,
   BRACKET_PADDING_Y,
   computeBracketTierLayout,
+  filterVisibleBracketConnectors,
+  filterVisibleBracketNodes,
   type BracketConnectorEdge,
   type BracketRoundColumn,
   type BracketTierLayout,
+  type BracketViewportRect,
 } from '../../util/bracket-layout';
 import BracketMatchCard from './BracketMatchCard.vue';
 
@@ -22,7 +24,6 @@ interface Props {
   matches: BracketSet[];
   highlightedIds?: Set<string>;
   dimmedIds?: Set<string>;
-  availabilityByMatchId?: Map<string, MatchAvailabilityResult>;
   newPlayableMatchIds?: Set<string>;
 }
 
@@ -32,6 +33,7 @@ const bracketStore = useBracketStore();
 const MIN_ZOOM = 0.65;
 const MAX_ZOOM = 1.25;
 const ZOOM_STEP = 0.1;
+const VIEWPORT_OVERSCAN_PX = 360;
 
 const zoom = ref(1);
 const scrollContainer = ref<HTMLElement | null>(null);
@@ -40,6 +42,62 @@ const startX = ref(0);
 const startY = ref(0);
 const initialScrollLeft = ref(0);
 const initialScrollTop = ref(0);
+
+const viewport = ref({ left: 0, top: 0, width: 1200, height: 700 });
+const tierOffsets = ref<Record<'winners' | 'losers', number>>({ winners: 0, losers: 0 });
+const tierSizerEls: Partial<Record<'winners' | 'losers', HTMLElement>> = {};
+let scrollRafId: number | null = null;
+let resizeObserver: ResizeObserver | null = null;
+
+const setTierSizerRef = (key: 'winners' | 'losers', el: unknown) => {
+  if (el instanceof HTMLElement) {
+    tierSizerEls[key] = el;
+  } else {
+    delete tierSizerEls[key];
+  }
+};
+
+const syncViewport = () => {
+  const container = scrollContainer.value;
+  if (!container) return;
+  const left = container.scrollLeft;
+  const top = container.scrollTop;
+  const width = container.clientWidth || 1200;
+  const height = container.clientHeight || 700;
+  const current = viewport.value;
+  if (
+    current.left !== left ||
+    current.top !== top ||
+    current.width !== width ||
+    current.height !== height
+  ) {
+    viewport.value = { left, top, width, height };
+  }
+};
+
+const measureTierOffsets = () => {
+  const container = scrollContainer.value;
+  if (!container) return;
+  const containerTop = container.getBoundingClientRect().top;
+  const next: Record<'winners' | 'losers', number> = { winners: 0, losers: 0 };
+  for (const key of ['winners', 'losers'] as const) {
+    const el = tierSizerEls[key];
+    if (el) {
+      next[key] = el.getBoundingClientRect().top - containerTop + container.scrollTop;
+    }
+  }
+  if (next.winners !== tierOffsets.value.winners || next.losers !== tierOffsets.value.losers) {
+    tierOffsets.value = next;
+  }
+};
+
+const onScroll = () => {
+  if (scrollRafId !== null) return;
+  scrollRafId = requestAnimationFrame(() => {
+    scrollRafId = null;
+    syncViewport();
+  });
+};
 
 const zoomPercent = computed(() => `${Math.round(zoom.value * 100)}%`);
 
@@ -108,6 +166,60 @@ const tiers = computed(() => {
     });
   }
   return list;
+});
+
+const visibleTiers = computed(() => {
+  const currentZoom = zoom.value;
+  const vp = viewport.value;
+  const offsets = tierOffsets.value;
+
+  return tiers.value.map((tier) => {
+    const tierTop = offsets[tier.key] ?? 0;
+    const rect: BracketViewportRect = {
+      minX: (vp.left - VIEWPORT_OVERSCAN_PX) / currentZoom,
+      maxX: (vp.left + vp.width + VIEWPORT_OVERSCAN_PX) / currentZoom,
+      minY: (vp.top - tierTop - VIEWPORT_OVERSCAN_PX) / currentZoom,
+      maxY: (vp.top + vp.height - tierTop + VIEWPORT_OVERSCAN_PX) / currentZoom,
+    };
+
+    return {
+      ...tier,
+      visibleNodes: filterVisibleBracketNodes(tier.layout.columns, rect),
+      visibleConnectors: filterVisibleBracketConnectors(tier.layout.connectors, rect),
+    };
+  });
+});
+
+watch(
+  [zoom, tiers],
+  () => {
+    void nextTick(() => {
+      syncViewport();
+      measureTierOffsets();
+    });
+  },
+  { flush: 'post' },
+);
+
+onMounted(() => {
+  syncViewport();
+  measureTierOffsets();
+  if (scrollContainer.value && typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(() => {
+      syncViewport();
+      measureTierOffsets();
+    });
+    resizeObserver.observe(scrollContainer.value);
+  }
+});
+
+onUnmounted(() => {
+  if (scrollRafId !== null) {
+    cancelAnimationFrame(scrollRafId);
+    scrollRafId = null;
+  }
+  resizeObserver?.disconnect();
+  resizeObserver = null;
 });
 
 const getConnectorClass = (edge: BracketConnectorEdge, tierKey: 'winners' | 'losers') => {
@@ -205,17 +317,19 @@ const onDragEnd = () => {
       ref="scrollContainer"
       class="bracket-scroll-viewport"
       :class="{ 'is-dragging': isDragging }"
+      @scroll.passive="onScroll"
       @mousedown="onDragStart"
       @mousemove="onDragMove"
       @mouseup="onDragEnd"
       @mouseleave="onDragEnd"
     >
-      <div v-for="tier in tiers" :key="tier.key" class="bracket-tier">
+      <div v-for="tier in visibleTiers" :key="tier.key" class="bracket-tier">
         <div class="text-subtitle1 text-weight-bold q-mb-sm" :class="tier.titleClass">
           {{ tier.title }}
         </div>
 
         <div
+          :ref="(el) => setTierSizerRef(tier.key, el)"
           class="bracket-canvas-sizer"
           :style="{
             width: `${Math.ceil(tier.layout.width * zoom)}px`,
@@ -253,7 +367,7 @@ const onDragEnd = () => {
               shape-rendering="geometricPrecision"
             >
               <path
-                v-for="edge in tier.layout.connectors"
+                v-for="edge in tier.visibleConnectors"
                 :key="edge.id"
                 :d="edge.path"
                 class="bracket-connector"
@@ -261,29 +375,26 @@ const onDragEnd = () => {
               />
             </svg>
 
-            <template v-for="col in tier.layout.columns" :key="`col-${tier.key}-${col.round}`">
-              <div
-                v-for="node in col.nodes"
-                :key="node.match.id"
-                class="bracket-node-slot"
-                :style="{
-                  left: `${node.x}px`,
-                  top: `${node.y}px`,
-                  width: `${BRACKET_CARD_WIDTH}px`,
-                  height: `${BRACKET_CARD_HEIGHT}px`,
-                }"
-              >
-                <BracketMatchCard
-                  :match="node.match"
-                  variant="bracket"
-                  :is-active="bracketStore.activeMatchId === node.match.id"
-                  :highlighted="Boolean(highlightedIds?.has(node.match.id))"
-                  :dimmed="Boolean(dimmedIds?.has(node.match.id))"
-                  :availability="availabilityByMatchId?.get(node.match.id)"
-                  :is-new="Boolean(newPlayableMatchIds?.has(node.match.id))"
-                />
-              </div>
-            </template>
+            <div
+              v-for="node in tier.visibleNodes"
+              :key="node.match.id"
+              class="bracket-node-slot"
+              :style="{
+                left: `${node.x}px`,
+                top: `${node.y}px`,
+                width: `${BRACKET_CARD_WIDTH}px`,
+                height: `${BRACKET_CARD_HEIGHT}px`,
+              }"
+            >
+              <BracketMatchCard
+                :match="node.match"
+                variant="bracket"
+                :is-active="bracketStore.activeMatchId === node.match.id"
+                :highlighted="Boolean(highlightedIds?.has(node.match.id))"
+                :dimmed="Boolean(dimmedIds?.has(node.match.id))"
+                :is-new="Boolean(newPlayableMatchIds?.has(node.match.id))"
+              />
+            </div>
           </div>
         </div>
       </div>
@@ -327,6 +438,7 @@ const onDragEnd = () => {
 
 .bracket-scroll-viewport {
   overflow: auto;
+  max-height: max(420px, calc(100vh - 290px));
   cursor: grab;
   padding: 4px 2px 16px;
   display: flex;

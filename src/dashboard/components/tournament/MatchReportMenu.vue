@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import type { BracketSet } from '@/types';
-import type { ReportScoreValue } from '../../composables/useMatchCoverage';
+import { useCoverMatch } from '../../composables/useMatchCoverage';
 import { useBracketStore } from '../../stores/bracket';
 import { getIncompleteScoreWarning, resolveMatchFormat } from '../../util/match-format';
 import { t } from '../../i18n';
@@ -10,36 +10,46 @@ defineOptions({ name: 'MatchReportMenu' });
 
 interface Props {
   match: BracketSet;
-  p1Score: ReportScoreValue;
-  p2Score: ReportScoreValue;
-  derivedWinnerId: string | null;
-  loading?: boolean;
+  modelValue?: boolean;
   anchor?: string;
   self?: string;
 }
 
 const props = withDefaults(defineProps<Props>(), {
-  loading: false,
+  modelValue: undefined,
   anchor: 'top left',
   self: 'top left',
 });
 
 const emit = defineEmits<{
-  'before-show': [];
-  'set-score': [playerIndex: 1 | 2, score: number | 'DQ'];
-  'step-score': [playerIndex: 1 | 2, delta: -1 | 1];
-  submit: [closeFn: () => void];
+  'update:modelValue': [value: boolean];
+  hide: [];
 }>();
 
 const bracketStore = useBracketStore();
 const menuRef = ref<{ hide: () => void } | null>(null);
+const matchRef = computed(() => props.match);
+
+const {
+  reportData,
+  isSubmittingReport,
+  openGridReport,
+  setGridScore,
+  stepGridScore,
+  gridWinnerId,
+  submitGridReport,
+} = useCoverMatch(matchRef);
+
+if (props.modelValue) {
+  openGridReport();
+}
 
 const matchFormat = computed(() =>
   resolveMatchFormat(props.match, bracketStore.matchFormatPreference),
 );
 
 const incompleteWarning = computed(() =>
-  getIncompleteScoreWarning(props.p1Score, props.p2Score, matchFormat.value),
+  getIncompleteScoreWarning(reportData.value.p1Score, reportData.value.p2Score, matchFormat.value),
 );
 
 const playerRows = [
@@ -47,33 +57,37 @@ const playerRows = [
     index: 1 as const,
     slot: 'P1',
     getPlayer: () => props.match.player1,
-    getScore: () => props.p1Score,
+    getScore: () => reportData.value.p1Score,
     fallback: 'P1',
   },
   {
     index: 2 as const,
     slot: 'P2',
     getPlayer: () => props.match.player2,
-    getScore: () => props.p2Score,
+    getScore: () => reportData.value.p2Score,
     fallback: 'P2',
   },
 ];
 
 const isDerivedWinner = (playerId?: string | null) =>
-  Boolean(playerId && props.derivedWinnerId === playerId);
+  Boolean(playerId && gridWinnerId.value === playerId);
 
 const handleSubmit = () => {
-  emit('submit', () => menuRef.value?.hide());
+  void submitGridReport(() => menuRef.value?.hide());
 };
 </script>
 
 <template>
   <QMenu
     ref="menuRef"
+    :model-value="modelValue"
+    :no-parent-event="modelValue !== undefined"
     :anchor="anchor as never"
     :self="self as never"
     class="report-menu-surface glass-panel"
-    @before-show="emit('before-show')"
+    @update:model-value="emit('update:modelValue', $event)"
+    @before-show="openGridReport"
+    @hide="emit('hide')"
   >
     <div class="report-popup">
       <div class="report-popup__accent" aria-hidden="true" />
@@ -120,7 +134,7 @@ const handleSubmit = () => {
               type="button"
               class="report-dq-btn"
               :class="{ 'is-dq': row.getScore() === 'DQ' }"
-              @click="emit('set-score', row.index, row.getScore() === 'DQ' ? 0 : 'DQ')"
+              @click="setGridScore(row.index, row.getScore() === 'DQ' ? 0 : 'DQ')"
             >
               {{ t('activeMatchDq') }}
             </button>
@@ -134,7 +148,7 @@ const handleSubmit = () => {
                 type="button"
                 class="quick-score-segmented__btn"
                 :class="{ 'is-selected': row.getScore() === s }"
-                @click="emit('set-score', row.index, s)"
+                @click="setGridScore(row.index, s)"
               >
                 {{ s }}
               </button>
@@ -148,7 +162,7 @@ const handleSubmit = () => {
                 size="xs"
                 icon="remove"
                 color="grey-4"
-                @click="emit('step-score', row.index, -1)"
+                @click="stepGridScore(row.index, -1)"
               />
               <span class="score-stepper__value" :class="{ 'is-dq': row.getScore() === 'DQ' }">
                 {{
@@ -166,7 +180,7 @@ const handleSubmit = () => {
                 size="xs"
                 icon="add"
                 color="grey-4"
-                @click="emit('step-score', row.index, 1)"
+                @click="stepGridScore(row.index, 1)"
               />
             </div>
           </div>
@@ -205,8 +219,8 @@ const handleSubmit = () => {
           color="primary"
           :label="t('bracketSubmit')"
           class="report-popup__submit-btn"
-          :loading="loading"
-          :disable="!derivedWinnerId || loading"
+          :loading="isSubmittingReport"
+          :disable="!gridWinnerId || isSubmittingReport"
           @click="handleSubmit"
         />
       </div>

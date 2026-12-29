@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import type { BracketSet } from '@/types';
 import { useBracketStore } from '../../stores/bracket';
 import { t } from '../../i18n';
-import { useCoverMatch } from '../../composables/useMatchCoverage';
+import { useMatchCoverage } from '../../composables/useMatchCoverage';
 import { getBusyTooltipParts, type MatchAvailabilityResult } from '../../util/player-availability';
 import MatchReportMenu from './MatchReportMenu.vue';
 import StationAssignMenu from './StationAssignMenu.vue';
@@ -29,17 +29,27 @@ const busyTooltip = computed(() => {
   return parts ? t('availabilityBusyTooltip', parts) : '';
 });
 
-const matchRef = computed(() => props.match);
-const {
-  reportData,
-  isSubmittingReport,
-  openGridReport,
-  setGridScore,
-  stepGridScore,
-  gridWinnerId,
-  submitGridReport,
-  coverMatch,
-} = useCoverMatch(matchRef);
+const { coverMatchSet } = useMatchCoverage();
+const coverMatch = () => coverMatchSet(props.match);
+
+type QuickMenuKind = 'station' | 'report';
+const openMenu = ref<QuickMenuKind | null>(null);
+const menuVisible = ref(false);
+
+const toggleMenu = (kind: QuickMenuKind) => {
+  if (openMenu.value === kind && menuVisible.value) {
+    menuVisible.value = false;
+    return;
+  }
+  openMenu.value = kind;
+  menuVisible.value = true;
+};
+
+const onMenuHide = (kind: QuickMenuKind) => {
+  if (openMenu.value === kind) {
+    openMenu.value = null;
+  }
+};
 </script>
 
 <template>
@@ -65,11 +75,12 @@ const {
         <span v-else-if="availability?.status === 'ready'" class="status-chip status-chip--ready">
           {{ t('availabilityReady') }}
         </span>
-        <span v-else-if="availability?.status === 'busy'" class="status-chip status-chip--busy">
+        <span
+          v-else-if="availability?.status === 'busy'"
+          class="status-chip status-chip--busy"
+          :title="busyTooltip || undefined"
+        >
           {{ t('availabilityBusy') }}
-          <QTooltip v-if="busyTooltip" class="glass-tooltip">
-            {{ busyTooltip }}
-          </QTooltip>
         </span>
         <span v-if="stationBadge" class="status-chip status-chip--station">
           {{ stationBadge }}
@@ -97,14 +108,17 @@ const {
         size="xs"
         color="grey-5"
         icon="desktop_windows"
+        :title="t('stationAssignTooltip')"
+        :aria-label="t('stationAssignTooltip')"
         class="subtle-action-btn"
+        @click.stop="toggleMenu('station')"
       >
-        <QTooltip class="glass-tooltip">
-          {{ t('stationAssignTooltip') }}
-        </QTooltip>
         <StationAssignMenu
+          v-if="openMenu === 'station'"
+          v-model="menuVisible"
           :current-station="stationBadge || ''"
           :presets="bracketStore.stationMenuPresets"
+          @hide="onMenuHide('station')"
           @assign="
             (val) => {
               void bracketStore.setMatchStation(match.id, val);
@@ -120,24 +134,18 @@ const {
         size="xs"
         color="grey-4"
         icon="edit"
-        class="subtle-action-btn"
+        :title="t('bracketEditMatch')"
         :aria-label="t('bracketEditMatch')"
+        class="subtle-action-btn"
+        @click.stop="toggleMenu('report')"
       >
-        <QTooltip class="glass-tooltip">
-          {{ t('bracketEditMatch') }}
-        </QTooltip>
         <MatchReportMenu
+          v-if="openMenu === 'report'"
+          v-model="menuVisible"
           :match="match"
-          :p1-score="reportData.p1Score"
-          :p2-score="reportData.p2Score"
-          :derived-winner-id="gridWinnerId"
-          :loading="isSubmittingReport"
           anchor="top right"
           self="top right"
-          @before-show="openGridReport"
-          @set-score="setGridScore"
-          @step-score="stepGridScore"
-          @submit="submitGridReport"
+          @hide="onMenuHide('report')"
         />
       </QBtn>
 
@@ -148,14 +156,12 @@ const {
         size="xs"
         :color="isActiveOnScoreboard ? 'negative' : 'primary'"
         :icon="isActiveOnScoreboard ? 'close' : 'videocam'"
+        :title="isActiveOnScoreboard ? t('bracketUncover') : t('bracketCover')"
+        :aria-label="isActiveOnScoreboard ? t('bracketUncover') : t('bracketCover')"
         class="queue-card__cover-btn"
         :class="{ 'is-active': isActiveOnScoreboard }"
         @click.stop="coverMatch"
-      >
-        <QTooltip class="glass-tooltip">
-          {{ isActiveOnScoreboard ? t('bracketUncover') : t('bracketCover') }}
-        </QTooltip>
-      </QBtn>
+      />
     </div>
   </div>
 </template>

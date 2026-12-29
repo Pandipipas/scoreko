@@ -40,6 +40,17 @@ export interface BracketConnectorEdge {
   toMatchId: string;
   fromCompleted: boolean;
   path: string;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
+export interface BracketViewportRect {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
 }
 
 export interface BracketTierLayout {
@@ -47,6 +58,40 @@ export interface BracketTierLayout {
   connectors: BracketConnectorEdge[];
   width: number;
   height: number;
+}
+
+export function filterVisibleBracketNodes(
+  columns: BracketColumnLayout[],
+  rect: BracketViewportRect,
+): BracketNodePosition[] {
+  const visible: BracketNodePosition[] = [];
+  for (const col of columns) {
+    if (col.x + BRACKET_CARD_WIDTH < rect.minX || col.x > rect.maxX) continue;
+    for (const node of col.nodes) {
+      if (node.y + BRACKET_CARD_HEIGHT < rect.minY || node.y > rect.maxY) continue;
+      visible.push(node);
+    }
+  }
+  return visible;
+}
+
+export function filterVisibleBracketConnectors(
+  connectors: BracketConnectorEdge[],
+  rect: BracketViewportRect,
+): BracketConnectorEdge[] {
+  const visible: BracketConnectorEdge[] = [];
+  for (const edge of connectors) {
+    if (
+      edge.maxX < rect.minX ||
+      edge.minX > rect.maxX ||
+      edge.maxY < rect.minY ||
+      edge.minY > rect.maxY
+    ) {
+      continue;
+    }
+    visible.push(edge);
+  }
+  return visible;
 }
 
 export function buildConnectorPath(x1: number, y1: number, x2: number, y2: number): string {
@@ -204,6 +249,10 @@ export function computeBracketTierLayout(columns: BracketRoundColumn[]): Bracket
       toMatchId: toNode.match.id,
       fromCompleted: fromNode.match.state === 'completed',
       path: buildConnectorPath(x1, y1, x2, y2),
+      minX: Math.min(x1, x2),
+      maxX: Math.max(x1, x2),
+      minY: Math.min(y1, y2),
+      maxY: Math.max(y1, y2),
     };
   });
 
