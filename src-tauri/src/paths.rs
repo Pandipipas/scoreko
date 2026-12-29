@@ -136,8 +136,18 @@ pub fn get_dashboard_url(port: &str, dashboard_route: &str) -> String {
     format!("http://127.0.0.1:{}/{}", port, route)
 }
 
-// uses $APP_HOME if set, otherwise ~/.<slug>
-pub fn default_app_home_dir() -> PathBuf {
+fn resolve_dot_dir_name(raw: &str) -> String {
+    let trimmed = raw.trim().trim_start_matches('.');
+    let valid = !trimmed.is_empty()
+        && !trimmed.contains('/')
+        && !trimmed.contains('\\')
+        && !trimmed.contains("..");
+    let slug = if valid { trimmed } else { APP_SLUG };
+    format!(".{}", slug)
+}
+
+// uses $APP_HOME if set, otherwise ~/.<dir_name>
+pub fn default_app_home_dir_for(dir_name: &str) -> PathBuf {
     if let Ok(custom) = std::env::var("APP_HOME") {
         let trimmed = custom.trim();
         if !trimmed.is_empty() {
@@ -145,7 +155,7 @@ pub fn default_app_home_dir() -> PathBuf {
         }
     }
 
-    let dot_dir = format!(".{}", APP_SLUG);
+    let dot_dir = resolve_dot_dir_name(dir_name);
 
     if let Some(base_dirs) = BaseDirs::new() {
         return base_dirs.home_dir().join(&dot_dir);
@@ -156,6 +166,10 @@ pub fn default_app_home_dir() -> PathBuf {
     }
 
     PathBuf::from(dot_dir)
+}
+
+pub fn default_app_home_dir() -> PathBuf {
+    default_app_home_dir_for(APP_SLUG)
 }
 
 pub struct ApplicationPathsParams<'a> {
@@ -169,7 +183,7 @@ pub fn get_application_paths(params: ApplicationPathsParams<'_>) -> ApplicationP
     let app_home_dir = params
         .app_home_override
         .map(Path::to_path_buf)
-        .unwrap_or_else(default_app_home_dir);
+        .unwrap_or_else(|| default_app_home_dir_for(&params.app_config.user_data_directory_name));
 
     let replicants_dir = app_home_dir.join("replicants");
     let packs_dir = app_home_dir.join("packs");
@@ -231,6 +245,16 @@ mod tests {
             paths.encryption_key_path,
             PathBuf::from("/home/test/.app/encryption-key.txt")
         );
+    }
+
+    #[test]
+    fn resolve_dot_dir_name_uses_custom_name_and_rejects_traversal() {
+        assert_eq!(resolve_dot_dir_name("scoreko-event"), ".scoreko-event");
+        assert_eq!(resolve_dot_dir_name(".scoreko-event"), ".scoreko-event");
+        assert_eq!(resolve_dot_dir_name(""), format!(".{}", APP_SLUG));
+        assert_eq!(resolve_dot_dir_name("../evil"), format!(".{}", APP_SLUG));
+        assert_eq!(resolve_dot_dir_name("a/b"), format!(".{}", APP_SLUG));
+        assert_eq!(resolve_dot_dir_name("a\\b"), format!(".{}", APP_SLUG));
     }
 
     #[test]
