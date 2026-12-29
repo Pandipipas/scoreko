@@ -387,13 +387,12 @@ pub async fn fetch_buffer(
     }
 }
 
-// tries each image extension until one passes size + sha256 checks
+// downloads a webp character image (plus optional -thumb) and verifies size + sha256
 #[allow(clippy::too_many_arguments)]
 pub async fn try_save_image<F>(
     client: &PackHttpClient,
     dest_dir: &Path,
     filename: &str,
-    extensions: &[&str],
     build_url: F,
     signal: Option<&DownloadAbortSignal>,
     expected_size: Option<u64>,
@@ -402,104 +401,90 @@ pub async fn try_save_image<F>(
     retry_delay_ms: u64,
 ) -> Result<bool, DownloadError>
 where
-    F: Fn(&str, &str) -> String,
+    F: Fn(&str) -> String,
 {
-    let mut last_validation_err: Option<DownloadError> = None;
-
-    for &ext in extensions {
-        if let Some(sig) = signal {
-            if sig.is_aborted() {
-                return Err(DownloadError::Aborted);
-            }
+    if let Some(sig) = signal {
+        if sig.is_aborted() {
+            return Err(DownloadError::Aborted);
         }
+    }
 
-        let main_url = build_url(ext, "");
-        let thumb_url = build_url(ext, "-thumb");
-        let (main_res, thumb_res) = tokio::join!(
-            fetch_buffer(client, &main_url, signal, 3, retry_delay_ms),
-            fetch_buffer(client, &thumb_url, signal, 2, retry_delay_ms),
-        );
+    let main_url = build_url("");
+    let thumb_url = build_url("-thumb");
+    let (main_res, thumb_res) = tokio::join!(
+        fetch_buffer(client, &main_url, signal, 3, retry_delay_ms),
+        fetch_buffer(client, &thumb_url, signal, 2, retry_delay_ms),
+    );
 
-        let buffer = match main_res {
-            Ok(buf) => buf,
-            Err(DownloadError::Aborted) => return Err(DownloadError::Aborted),
-            Err(DownloadError::Http { status: 404, .. }) => continue,
-            Err(err) => return Err(err),
-        };
+    let buffer = match main_res {
+        Ok(buf) => buf,
+        Err(DownloadError::Aborted) => return Err(DownloadError::Aborted),
+        Err(DownloadError::Http { status: 404, .. }) => return Ok(false),
+        Err(err) => return Err(err),
+    };
 
-        let thumb_buffer = match thumb_res {
-            Ok(buf) => Some(buf),
-            Err(DownloadError::Aborted) => return Err(DownloadError::Aborted),
-            Err(DownloadError::Http { status: 404, .. }) => None,
-            Err(err) => return Err(err),
-        };
+    let thumb_buffer = match thumb_res {
+        Ok(buf) => Some(buf),
+        Err(DownloadError::Aborted) => return Err(DownloadError::Aborted),
+        Err(DownloadError::Http { status: 404, .. }) => None,
+        Err(err) => return Err(err),
+    };
 
-        let total_size =
-            buffer.len() as u64 + thumb_buffer.as_ref().map(|b| b.len() as u64).unwrap_or(0);
+    let total_size =
+        buffer.len() as u64 + thumb_buffer.as_ref().map(|b| b.len() as u64).unwrap_or(0);
 
-        if let Some(exp_size) = expected_size {
-            if exp_size > 0 && total_size != exp_size {
-                last_validation_err = Some(DownloadError::Validation(format!(
-                    "Size mismatch for '{}': expected {} bytes, got {}",
-                    filename, exp_size, total_size
+    if let Some(exp_size) = expected_size {
+        if exp_size > 0 && total_size != exp_size {
+            return Err(DownloadError::Validation(format!(
+                "Size mismatch for '{}': expected {} bytes, got {}",
+                filename, exp_size, total_size
+            )));
+        }
+    }
+
+    if let Some(exp_sha) = expected_sha256 {
+        if !exp_sha.is_empty() {
+            let hash = sha256_hex(&buffer);
+            if !hash.eq_ignore_ascii_case(exp_sha) {
+                return Err(DownloadError::Validation(format!(
+                    "SHA-256 mismatch for '{}'",
+                    filename
                 )));
-                continue;
             }
         }
+    }
 
-        if let Some(exp_sha) = expected_sha256 {
-            if !exp_sha.is_empty() {
-                let hash = sha256_hex(&buffer);
-                if !hash.eq_ignore_ascii_case(exp_sha) {
-                    last_validation_err = Some(DownloadError::Validation(format!(
-                        "SHA-256 mismatch for '{}'",
-                        filename
-                    )));
-                    continue;
-                }
+    if let Some(exp_thumb_sha) = expected_thumb_sha256 {
+        if !exp_thumb_sha.is_empty() {
+            let Some(ref tb) = thumb_buffer else {
+                return Err(DownloadError::Validation(format!(
+                    "Missing thumbnail for '{}'",
+                    filename
+                )));
+            };
+            let thumb_hash = sha256_hex(tb);
+            if !thumb_hash.eq_ignore_ascii_case(exp_thumb_sha) {
+                return Err(DownloadError::Validation(format!(
+                    "Thumbnail SHA-256 mismatch for '{}'",
+                    filename
+                )));
             }
         }
+    }
 
-        if let Some(exp_thumb_sha) = expected_thumb_sha256 {
-            if !exp_thumb_sha.is_empty() {
-                let Some(ref tb) = thumb_buffer else {
-                    last_validation_err = Some(DownloadError::Validation(format!(
-                        "Missing thumbnail for '{}'",
-                        filename
-                    )));
-                    continue;
-                };
-                let thumb_hash = sha256_hex(tb);
-                if !thumb_hash.eq_ignore_ascii_case(exp_thumb_sha) {
-                    last_validation_err = Some(DownloadError::Validation(format!(
-                        "Thumbnail SHA-256 mismatch for '{}'",
-                        filename
-                    )));
-                    continue;
-                }
-            }
-        }
+    let main_path = dest_dir.join(format!("{}.webp", filename));
+    tokio::fs::write(&main_path, &buffer)
+        .await
+        .map_err(|e| DownloadError::Io(e.to_string()))?;
 
-        let main_path = dest_dir.join(format!("{}.webp", filename));
-        tokio::fs::write(&main_path, &buffer)
+    if let Some(ref tb) = thumb_buffer {
+        let thumb_path = dest_dir.join(format!("{}-thumb.webp", filename));
+        tokio::fs::write(&thumb_path, tb)
             .await
             .map_err(|e| DownloadError::Io(e.to_string()))?;
-
-        if let Some(ref tb) = thumb_buffer {
-            let thumb_path = dest_dir.join(format!("{}-thumb.webp", filename));
-            tokio::fs::write(&thumb_path, tb)
-                .await
-                .map_err(|e| DownloadError::Io(e.to_string()))?;
-        }
-
-        return Ok(true);
     }
 
-    if let Some(err) = last_validation_err {
-        return Err(err);
-    }
-
-    Ok(false)
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -533,8 +518,8 @@ mod tests {
 
     #[tokio::test]
     async fn try_save_image_fails_on_server_error_and_integrity_mismatch() {
+        use crate::util::fs::TestDir;
         use axum::{http::StatusCode, routing::get, Router};
-        use std::time::{SystemTime, UNIX_EPOCH};
         use tokio::net::TcpListener;
 
         let mock_router = Router::new()
@@ -566,25 +551,14 @@ mod tests {
             let _ = axum::serve(listener, mock_router).await;
         });
 
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dest = std::env::temp_dir().join(format!(
-            "scoreko-downloader-test-{}-{}",
-            std::process::id(),
-            nanos
-        ));
-        std::fs::create_dir_all(&dest).unwrap();
-
+        let dest = TestDir::new("downloader-test");
         let client = PackHttpClient::new();
 
         let err = try_save_image(
             &client,
-            &dest,
+            dest.path(),
             "ryu",
-            &["webp"],
-            |ext, suffix| format!("http://{}/500{}.{}", addr, suffix, ext),
+            |suffix| format!("http://{}/500{}.webp", addr, suffix),
             None,
             None,
             None,
@@ -597,10 +571,9 @@ mod tests {
 
         let err = try_save_image(
             &client,
-            &dest,
+            dest.path(),
             "ryu",
-            &["webp"],
-            |ext, suffix| format!("http://{}/thumb500{}.{}", addr, suffix, ext),
+            |suffix| format!("http://{}/thumb500{}.webp", addr, suffix),
             None,
             None,
             None,
@@ -613,10 +586,9 @@ mod tests {
 
         let err = try_save_image(
             &client,
-            &dest,
+            dest.path(),
             "ryu",
-            &["webp"],
-            |ext, suffix| format!("http://{}/ok{}.{}", addr, suffix, ext),
+            |suffix| format!("http://{}/ok{}.webp", addr, suffix),
             None,
             Some(999),
             None,
@@ -629,10 +601,9 @@ mod tests {
 
         let err = try_save_image(
             &client,
-            &dest,
+            dest.path(),
             "ryu",
-            &["webp"],
-            |ext, suffix| format!("http://{}/ok{}.{}", addr, suffix, ext),
+            |suffix| format!("http://{}/ok{}.webp", addr, suffix),
             None,
             None,
             Some("deadbeef"),
@@ -645,10 +616,9 @@ mod tests {
 
         let err = try_save_image(
             &client,
-            &dest,
+            dest.path(),
             "ryu",
-            &["webp"],
-            |ext, suffix| format!("http://{}/ok{}.{}", addr, suffix, ext),
+            |suffix| format!("http://{}/ok{}.webp", addr, suffix),
             None,
             None,
             Some(&sha256_hex(b"real-image")),
@@ -659,7 +629,6 @@ mod tests {
         .unwrap_err();
         assert!(matches!(err, DownloadError::Validation(_)));
 
-        let _ = std::fs::remove_dir_all(&dest);
         server_handle.abort();
     }
 

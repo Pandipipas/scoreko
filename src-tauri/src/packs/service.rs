@@ -27,7 +27,6 @@ use crate::packs::{
 };
 use crate::replicants::ReplicantStore;
 
-pub const IMAGE_EXTENSIONS: &[&str] = &["webp"];
 const CHARACTER_DOWNLOAD_CONCURRENCY: usize = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -537,13 +536,12 @@ impl PacksService {
                         &self.http_client,
                         staging_chars_ref,
                         &character.slug,
-                        IMAGE_EXTENSIONS,
-                        |ext, suffix| {
+                        |suffix| {
                             get_character_image_repo_url(
                                 config_ref,
                                 pack_id,
                                 &character.slug,
-                                ext,
+                                "webp",
                                 suffix,
                             )
                         },
@@ -568,13 +566,12 @@ impl PacksService {
                                     &self.http_client,
                                     staging_chars_ref,
                                     &character.slug,
-                                    IMAGE_EXTENSIONS,
-                                    |ext, suffix| {
+                                    |suffix| {
                                         get_character_image_repo_url(
                                             fb,
                                             pack_id,
                                             &character.slug,
-                                            ext,
+                                            "webp",
                                             suffix,
                                         )
                                     },
@@ -952,21 +949,10 @@ mod tests {
     use super::*;
     use crate::config::BundleConfig;
     use crate::packs::PackPalette;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use crate::util::fs::TestDir;
 
-    fn create_temp_dir(test_name: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "scoreko-packs-service-test-{}-{}-{}",
-            test_name,
-            std::process::id(),
-            nanos
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn create_temp_dir(test_name: &str) -> TestDir {
+        TestDir::new(&format!("packs-service-{}", test_name))
     }
 
     #[tokio::test]
@@ -989,8 +975,6 @@ mod tests {
         assert_eq!(std::fs::read(pack_dir.join("version.txt")).unwrap(), b"v2");
         assert!(!staging_dir.exists());
         assert!(!backup_dir.exists());
-
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]
@@ -1036,8 +1020,6 @@ mod tests {
         assert_eq!(installed, vec!["sf6".to_string()]);
         let staging_dir = packs_dir.join(".staging");
         assert!(!staging_dir.exists() || std::fs::read_dir(&staging_dir).unwrap().next().is_none());
-
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]
@@ -1134,7 +1116,6 @@ mod tests {
         let staging_dir = packs_dir.join(".staging");
         assert!(!staging_dir.exists() || std::fs::read_dir(&staging_dir).unwrap().next().is_none());
 
-        let _ = std::fs::remove_dir_all(&root);
         server_handle.abort();
     }
 
@@ -1248,7 +1229,6 @@ mod tests {
             .unwrap_or_default();
         assert_eq!(states.get("sf6").map(|s| s.status.as_str()), Some("done"));
 
-        let _ = std::fs::remove_dir_all(&root);
         server_handle.abort();
     }
 
@@ -1307,8 +1287,6 @@ mod tests {
         let expected_size = (ryu_bytes.len() + ryu_thumb.len() + manifest_json.len()) as u64;
         assert_eq!(storage.total_bytes, expected_size);
         assert_eq!(storage.packs.get("sf6"), Some(&expected_size));
-
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1332,8 +1310,6 @@ mod tests {
             ..default_primary
         };
         assert!(service.fallback_config(&custom_override).is_none());
-
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]
@@ -1429,7 +1405,6 @@ mod tests {
         assert_eq!(recovered_cfg.base_url, primary_url);
         assert_eq!(service.packs_config().base_url, primary_url);
 
-        let _ = std::fs::remove_dir_all(&root);
         primary_handle.abort();
         fallback_handle.abort();
     }
@@ -1552,8 +1527,6 @@ mod tests {
             ryu_bytes
         );
 
-        let _ = std::fs::remove_dir_all(&root1);
-        let _ = std::fs::remove_dir_all(&root2);
         primary_handle.abort();
         fallback_handle.abort();
     }
