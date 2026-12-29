@@ -1776,53 +1776,6 @@ pub fn parse_history_participants(
     order.into_iter().filter_map(|id| map.remove(&id)).collect()
 }
 
-pub fn parse_match_completed_timestamps(payload: &Value) -> HashMap<String, i64> {
-    let mut out = HashMap::new();
-    let mut collect = |candidate: &Map<String, Value>| {
-        let attributes = candidate
-            .get("attributes")
-            .and_then(Value::as_object)
-            .unwrap_or(candidate);
-        let id = coalesce_string(&[(candidate, "id"), (attributes, "id")]);
-        if id.is_empty() {
-            return;
-        }
-        let timestamps = attributes
-            .get("timestamps")
-            .and_then(Value::as_object)
-            .unwrap_or(attributes);
-        if let Some(ts) = parse_timestamp_prop(attributes, &["completed_at", "updated_at"])
-            .or_else(|| parse_timestamp_prop(timestamps, &["completed_at", "updated_at"]))
-        {
-            out.insert(id, ts);
-        }
-    };
-
-    if let Some(arr) = payload.as_array() {
-        for row in arr {
-            if let Some(wrapper) = row.as_object() {
-                let m = wrapper
-                    .get("match")
-                    .and_then(Value::as_object)
-                    .unwrap_or(wrapper);
-                collect(m);
-            }
-        }
-    } else if let Some(data_arr) = payload
-        .as_object()
-        .and_then(|p| p.get("data"))
-        .and_then(Value::as_array)
-    {
-        for row in data_arr {
-            if let Some(obj) = row.as_object() {
-                collect(obj);
-            }
-        }
-    }
-
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

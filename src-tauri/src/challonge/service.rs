@@ -7,9 +7,9 @@ use tracing::warn;
 
 use crate::challonge::api::{
     encode_uri_component, parse_history_participants, parse_history_tournaments,
-    parse_imported_players, parse_match_completed_timestamps, parse_matches,
-    parse_recent_tournaments, parse_scores_csv, parse_stations, parse_tournament_details,
-    ChallongeApiClient, ChallongeHistoryTournament, ChallongeRequestSpec, RECENT_TOURNAMENTS_LIMIT,
+    parse_imported_players, parse_matches, parse_recent_tournaments, parse_scores_csv,
+    parse_stations, parse_tournament_details, ChallongeApiClient, ChallongeHistoryTournament,
+    ChallongeRequestSpec, RECENT_TOURNAMENTS_LIMIT,
 };
 use crate::challonge::oauth::{
     exchange_oauth_code_for_token, get_oauth_mode_with_proxy, CHALLONGE_OAUTH_TOKEN_ENDPOINT,
@@ -1348,7 +1348,6 @@ impl ChallongeService {
         let mut sets: Vec<crate::player_history::HistorySet> = Vec::new();
         if let Ok(raw_matches) = matches_res {
             let parsed_matches = parse_matches(&raw_matches);
-            let completed_ts = parse_match_completed_timestamps(&raw_matches);
 
             for m in parsed_matches {
                 if m.state != "completed" {
@@ -1393,7 +1392,7 @@ impl ChallongeService {
                     p2_score,
                     winner_side,
                     is_dq,
-                    completed_at: completed_ts.get(&m.id).copied().or(tournament.end_at),
+                    completed_at: m.completed_at.or(tournament.end_at),
                 });
             }
         }

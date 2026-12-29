@@ -210,6 +210,42 @@ pub async fn fetch_proxy_client_id(
     Ok(client_id)
 }
 
+pub async fn exchange_oauth_code_for_token(
+    http_client: &HttpClient,
+    provider_slug: &str,
+    mode: &OAuthMode,
+    token_endpoints: &[String],
+    code: &str,
+    redirect_uri: &str,
+) -> Result<String, String> {
+    match mode {
+        OAuthMode::Dev {
+            client_id,
+            client_secret,
+        } => {
+            exchange_code_at_endpoints(
+                http_client,
+                token_endpoints,
+                code,
+                redirect_uri,
+                client_id,
+                client_secret,
+            )
+            .await
+        }
+        OAuthMode::Proxy { proxy_base_url } => {
+            exchange_code_via_proxy(
+                http_client,
+                provider_slug,
+                code,
+                redirect_uri,
+                proxy_base_url,
+            )
+            .await
+        }
+    }
+}
+
 pub fn warm_oauth_proxy(
     log_tag: &'static str,
     provider_slug: &'static str,
