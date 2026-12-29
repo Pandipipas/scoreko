@@ -104,6 +104,7 @@ export function isPlayer1OnLeft(
 export function streamQueueSetToBracketSet(
   set: StreamQueueSet,
   existingMatches: BracketSet[] = [],
+  streamName?: string,
 ): BracketSet {
   const existing = existingMatches.find((m) => m.id === set.id);
   if (existing) {
@@ -118,6 +119,7 @@ export function streamQueueSetToBracketSet(
     state: set.state ?? 'pending',
     identifier: set.identifier,
     stationName: set.stationName,
+    ...(streamName ? { streamName } : {}),
   };
 }
 

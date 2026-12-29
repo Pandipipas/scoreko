@@ -1,6 +1,8 @@
 import { defineStore } from 'pinia';
 import { computed, ref, watch } from 'vue';
 import { useNotify } from '../composables/useNotify';
+import { streamQueueSetToBracketSet } from '../composables/useMatchCoverage';
+import { buildStreamQueueMaps } from '../util/quick-matches';
 import { t } from '../i18n';
 import { attachedBracketReplicant } from '@/bridge/replicants';
 import { appBridge } from '@/bridge/client';
@@ -391,19 +393,7 @@ export const useBracketStore = defineStore('bracket', () => {
     () => allStationAssignments.value[currentTournamentKey.value] ?? {},
   );
 
-  const streamQueueLookup = computed(() => {
-    const streamMap = new Map<string, string>();
-    const stationMap = new Map<string, string>();
-    for (const item of streamQueue.value) {
-      const sName = item.stream?.streamName?.trim() || '';
-      for (const set of item.sets ?? []) {
-        if (!set.id) continue;
-        if (sName && !streamMap.has(set.id)) streamMap.set(set.id, sName);
-        if (set.stationName && !stationMap.has(set.id)) stationMap.set(set.id, set.stationName);
-      }
-    }
-    return { streamMap, stationMap };
-  });
+  const streamQueueLookup = computed(() => buildStreamQueueMaps(streamQueue.value));
 
   const getMatchStationAndStream = (
     match: Pick<BracketSet, 'id' | 'stationName' | 'streamName'>,
@@ -663,17 +653,7 @@ export const useBracketStore = defineStore('bracket', () => {
     for (const item of streamQueue.value) {
       const sqSet = item.sets?.find((s) => s.id === matchId);
       if (sqSet) {
-        return {
-          id: sqSet.id,
-          fullRoundText: sqSet.fullRoundText,
-          round: 0,
-          player1: sqSet.player1,
-          player2: sqSet.player2,
-          state: 'pending',
-          identifier: sqSet.identifier,
-          stationName: sqSet.stationName,
-          streamName: item.stream?.streamName,
-        };
+        return streamQueueSetToBracketSet(sqSet, [], item.stream?.streamName);
       }
     }
     return null;
