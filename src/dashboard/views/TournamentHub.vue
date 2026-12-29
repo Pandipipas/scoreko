@@ -33,6 +33,7 @@ import {
 import { matchesQuickSearch, matchesStationFilter } from '../util/quick-matches';
 import { MATCH_FORMAT_PRESETS } from '../util/match-format';
 import { TOUR_DEMO_TOURNAMENT_MATCHES, TOUR_DEMO_TOURNAMENT_NAME } from '../util/tour-demo-data';
+import { safeExternalUrl } from '../util/tournament-url';
 import { t } from '../i18n';
 import type { BracketSet, TournamentStateAction } from '@/types';
 
@@ -45,6 +46,8 @@ const playersStore = usePlayersStore();
 const ux = useDashboardUi();
 const { confirmAction } = useConfirmDialog();
 const { notifySuccess, notifyError, notifyInfo } = useNotify();
+
+const safePinnedTournamentUrl = computed(() => safeExternalUrl(bracketStore.pinnedTournamentUrl));
 
 const { startgg, challonge } = useProviderIntegrations(playersStore);
 
@@ -493,9 +496,9 @@ onUnmounted(() => {
                 </span>
 
                 <QBtn
-                  v-if="hasPinnedTournament && bracketStore.pinnedTournamentUrl"
+                  v-if="hasPinnedTournament && safePinnedTournamentUrl"
                   tag="a"
-                  :href="bracketStore.pinnedTournamentUrl"
+                  :href="safePinnedTournamentUrl"
                   target="_blank"
                   rel="noopener noreferrer"
                   flat

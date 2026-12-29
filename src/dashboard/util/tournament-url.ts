@@ -1,3 +1,13 @@
+export const safeExternalUrl = (url: string | null | undefined): string | null => {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url.trim());
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.href : null;
+  } catch {
+    return null;
+  }
+};
+
 export const parseStartggUrl = (val: string): { slug: string | null; error: boolean } => {
   try {
     const parsed = new URL(val);
