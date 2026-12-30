@@ -1,6 +1,6 @@
 [package]
 name = "scoreko"
-version = "0.8.0"
+version = "0.9.0"
 description = "Scoreko desktop control panel and local overlay server"
 authors = ["Pandipipas"]
 license = "GPL-3.0-only"

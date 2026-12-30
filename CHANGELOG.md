@@ -9,6 +9,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.9.0] - 2026-12-30
+
+### Added
+
+- **Overlays:** Added the Scoreko scoreboard and commentary overlay skins, game-specific skin adaptation support, and a Tekken 8 adaptation for the Scoreko scoreboard skin.
+- **Overlays:** Used the active pack's in-game image as the default overlay preview backdrop.
+- **Dashboard:** Replaced the first-time setup checklist with interactive per-page onboarding tours.
+- **Packs:** Added automatic GitHub mirror fallback when the primary packs repository is unavailable or fails during downloads.
+- **Docs:** Added an overlay skins authoring guide, refreshed README screenshots, and added a pull request template.
+
+### Changed
+
+- **Dashboard:** Mirrored the right player panel on the scoreboard, equalized score button sizing, and changed the default score reset shortcut to `Alt+0`.
+- **Tournament Hub:** Improved rendering and dropdown performance for 128+ player brackets and indexed player backup preview matching.
+- **Core:** Added a default timeout on internal RPC calls (with opt-out for long-running operations) and honored `APP_USER_DATA_DIRECTORY` when resolving the local data directory.
+- **CI:** Required signing keys on release builds, pinned GitHub Actions versions, enforced LF line endings via `.gitattributes`, and expanded automated test and ESLint coverage across WebSocket sync, reconnect handling, pack uninstalls, and updater markdown.
+
+### Security
+
+- **Dashboard:** Validated `http`/`https` schemes on external tournament links before opening them.
+- **Updater:** Updated DOMPurify (both the app dependency and the static updater copy) to `3.5.2`.
+
+### Fixed
+
+- **Overlays:** Fixed commentary text shrinking to minimum size, hidden overlay text shrink, and redundant replicant churn.
+- **Dashboard:** Hid the native search cancel icon on Linux, set empty clear values on clearable inputs, rejected multi-key global shortcut bindings, and fixed i18n fallbacks, dialog closing/timeouts, and shortcut sync.
+- **Tournament Hub:** Fixed bracket tree connections and highlights using source matches, kept setup drafts local, and prevented overlapping bracket syncs.
+- **Integrations:** Resolved start.gg entrant IDs per set, fixed history sync pagination caps, sorted recent Challonge tournaments by date with cached polling data, retained OAuth tokens when storage fails, and cleared the start.gg request cache on account switch.
+- **Players:** Prevented CSV imports from overwriting existing players and stopped player history mixups across matching gamertags.
+- **Backend:** Prevented player and history data wipes on startup or WebSocket errors.
+- **Packs:** Aborted pack downloads cleanly on corrupted checksums and fixed a cancel-and-reinstall race condition.
+- **Updater:** Fixed Hide and Later actions, flushed pending data before installing updates, and opened updater windows on demand.
+- **Desktop:** Invoked the local Tauri CLI entrypoint directly without a shell wrapper during desktop builds.
+
+---
+
 ## [0.8.0] - 2026-12-10
 
 ### Added
@@ -248,5 +284,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > **Note:** Versions prior to `0.8.0` (`0.1.0` - `0.7.1`) belong to the archived NodeCG/Electron generation in [Pandipipas/scoreko-legacy](https://github.com/Pandipipas/scoreko-legacy).
 
-[Unreleased]: https://github.com/Pandipipas/scoreko/compare/v0.8.0...main
+[Unreleased]: https://github.com/Pandipipas/scoreko/compare/v0.9.0...main
+[0.9.0]: https://github.com/Pandipipas/scoreko/releases/tag/v0.9.0
 [0.8.0]: https://github.com/Pandipipas/scoreko/releases/tag/v0.8.0
