@@ -7,7 +7,13 @@ import tseslint from 'typescript-eslint';
 
 export default tseslint.config([
   {
-    ignores: ['dist/**/*', 'dashboard/**/*', 'graphics/**/*', 'src-tauri/**/*', 'static/**/*'],
+    ignores: [
+      'dist/**/*',
+      'dashboard/**/*',
+      'graphics/**/*',
+      'src-tauri/**/*',
+      'static/lib/purify.min.js',
+    ],
   },
   {
     extends: defineConfigWithVueTs(pluginVue.configs['flat/recommended'], vueTsConfigs.recommended),
@@ -44,6 +50,21 @@ export default tseslint.config([
         setTimeout: 'readonly',
         clearTimeout: 'readonly',
         fetch: 'readonly',
+      },
+    },
+  },
+  {
+    files: ['static/lib/*.js'],
+    extends: [eslint.configs.recommended],
+    languageOptions: {
+      ecmaVersion: 'latest',
+      sourceType: 'script',
+      globals: {
+        window: 'readonly',
+        document: 'readonly',
+        fetch: 'readonly',
+        setInterval: 'readonly',
+        clearInterval: 'readonly',
       },
     },
   },

@@ -1530,4 +1530,106 @@ mod tests {
         primary_handle.abort();
         fallback_handle.abort();
     }
+
+    #[tokio::test]
+    async fn uninstall_during_active_download_aborts_and_leaves_pack_uninstalled() {
+        use axum::{http::StatusCode, routing::get, Router};
+        use tokio::net::TcpListener;
+        use tokio::sync::Notify;
+
+        let ryu_bytes = b"ryu-valid-bytes";
+        let manifest = PackManifest {
+            id: "sf6".to_string(),
+            name: "Street Fighter 6".to_string(),
+            game_version: "1.0.0".to_string(),
+            palette: PackPalette {
+                start: "#000".to_string(),
+                end: "#fff".to_string(),
+            },
+            default_pair: None,
+            characters: vec![PackCharacter {
+                name: "Ryu".to_string(),
+                slug: "ryu".to_string(),
+                dlc: Some(false),
+                size_bytes: ryu_bytes.len() as u64,
+                sha256: Some(sha256_hex(ryu_bytes)),
+                thumb_sha256: None,
+            }],
+        };
+        let manifest_json = serde_json::to_string(&manifest).unwrap();
+        let req_started = Arc::new(Notify::new());
+
+        let mock_router = Router::new()
+            .route(
+                "/owner/repo/raw/branch/main/sf6/manifest.json",
+                get({
+                    let body = manifest_json.clone();
+                    move || {
+                        let body = body.clone();
+                        async move { (StatusCode::OK, body) }
+                    }
+                }),
+            )
+            .route(
+                "/owner/repo/raw/branch/main/sf6/characters/ryu.webp",
+                get({
+                    let started = req_started.clone();
+                    move || {
+                        let started = started.clone();
+                        async move {
+                            started.notify_one();
+                            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                            (StatusCode::OK, ryu_bytes.as_slice())
+                        }
+                    }
+                }),
+            );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, mock_router).await;
+        });
+
+        let root = create_temp_dir("uninstall-during-download");
+        let replicants = Arc::new(
+            ReplicantStore::new(root.join("replicants"), &BundleConfig::default()).unwrap(),
+        );
+        let packs_dir = root.join("packs");
+        replicants
+            .set_typed(
+                "packsConfig",
+                &PacksConfig {
+                    base_url: format!("http://{}", addr),
+                    owner: "owner".to_string(),
+                    repo: "repo".to_string(),
+                    branch: "main".to_string(),
+                },
+            )
+            .unwrap();
+
+        let service = Arc::new(
+            PacksService::new(replicants.clone(), packs_dir.clone()).with_retry_delay_ms(0),
+        );
+
+        let svc_dl = service.clone();
+        let dl_task = tokio::spawn(async move { svc_dl.download("sf6", false).await });
+
+        req_started.notified().await;
+        service.uninstall("sf6").await.unwrap();
+
+        let dl_res = dl_task.await.unwrap();
+        assert!(dl_res.is_err());
+        assert!(!packs_dir.join("sf6").exists());
+
+        let installed = replicants
+            .get_typed::<Vec<String>>("installedPacks")
+            .unwrap_or_default();
+        assert!(!installed.contains(&"sf6".to_string()));
+
+        let staging_dir = packs_dir.join(".staging");
+        assert!(!staging_dir.exists() || std::fs::read_dir(&staging_dir).unwrap().next().is_none());
+
+        server_handle.abort();
+    }
 }
