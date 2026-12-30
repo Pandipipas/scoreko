@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia';
 import { computed, ref, watch } from 'vue';
 import { useNotify } from '../composables/useNotify';
+import { streamQueueSetToBracketSet } from '../composables/useMatchCoverage';
 import { t } from '../i18n';
 import { attachedBracketReplicant } from '@/bridge/replicants';
 import { appBridge } from '@/bridge/client';
@@ -32,13 +33,11 @@ import {
 } from '../util/match-format';
 import { usePlayerHistoryStore } from './player-history';
 import { useScoreboardStore } from './scoreboard';
-import { extractApiErrorMessage, getErrorMessage } from '../util/api-errors';
+import { extractApiErrorMessage } from '../util/api-errors';
 import {
   AUTO_SYNC_INTERVAL_MS,
-  MAX_REPORT_HISTORY_ENTRIES,
   STATION_FILTER_ALL,
   STATION_FILTER_STREAM,
-  buildScoresCsvFromMatch,
   collectPlayableIds,
   collectStreamQueueIds,
   formatReportHistoryScore,
@@ -57,6 +56,8 @@ import {
   type SavedTournamentEntry,
 } from './bracket/storage';
 import { createChallongeBracketActions } from './bracket/challonge-actions';
+import { createReportHistoryHelpers } from './bracket/report-history';
+import { createStationActions } from './bracket/stations';
 
 export { STATION_FILTER_ALL, STATION_FILTER_STREAM, formatReportHistoryScore };
 export type { ReportHistoryEntry, ReportHistoryPlayer, SavedTournamentEntry };
@@ -309,347 +310,27 @@ export const useBracketStore = defineStore('bracket', () => {
 
   const activeMatchFormat = computed<ResolvedMatchFormat>(() => getMatchFormat(activeMatch.value));
 
-  const reportHistory = computed<ReportHistoryEntry[]>(
-    () => allReportHistory.value[currentTournamentKey.value] ?? [],
-  );
-
-  // include remote completed matches so TOs can undo/edit results reported outside Scoreko
-  const combinedReportHistory = computed<ReportHistoryEntry[]>(() => {
-    const prov = provider.value || attached.value.provider;
-    const slug = currentTournamentSlug.value;
-    const remoteById = new Map<string, BracketSet>();
-    for (const m of matches.value) {
-      remoteById.set(m.id, m);
-    }
-
-    const merged: ReportHistoryEntry[] = [];
-    const seenMatchIds = new Set<string>();
-
-    for (const local of reportHistory.value) {
-      const remote = remoteById.get(local.matchId);
-      if (remote && remote.state !== 'completed') {
-        continue;
-      }
-      seenMatchIds.add(local.matchId);
-      if (remote && remote.state === 'completed') {
-        const remoteCsv = buildScoresCsvFromMatch(remote);
-        merged.push({
-          ...local,
-          source: 'local',
-          fullRoundText: remote.fullRoundText || local.fullRoundText,
-          winnerId: remote.winnerId || local.winnerId,
-          scoresCsv: remoteCsv || local.scoresCsv,
-          player1: remote.player1
-            ? {
-                id: remote.player1.id,
-                gamertag: remote.player1.gamertag,
-                team: remote.player1.team,
-              }
-            : local.player1,
-          player2: remote.player2
-            ? {
-                id: remote.player2.id,
-                gamertag: remote.player2.gamertag,
-                team: remote.player2.team,
-              }
-            : local.player2,
-        });
-      } else {
-        merged.push({ ...local, source: 'local' });
-      }
-    }
-
-    if (prov) {
-      for (const m of matches.value) {
-        if (m.state !== 'completed' || !m.winnerId || seenMatchIds.has(m.id)) {
-          continue;
-        }
-        merged.push({
-          id: `remote:${m.id}`,
-          tournamentSlug: slug,
-          provider: prov,
-          matchId: m.id,
-          fullRoundText: m.fullRoundText || '',
-          player1: m.player1
-            ? { id: m.player1.id, gamertag: m.player1.gamertag, team: m.player1.team }
-            : null,
-          player2: m.player2
-            ? { id: m.player2.id, gamertag: m.player2.gamertag, team: m.player2.team }
-            : null,
-          winnerId: m.winnerId,
-          scoresCsv: buildScoresCsvFromMatch(m),
-          reportedAt: m.completedAt ? m.completedAt * 1000 : 0,
-          source: 'remote',
-        });
-      }
-    }
-
-    return merged.sort((a, b) => b.reportedAt - a.reportedAt);
-  });
-
-  const stationAssignments = computed<Record<string, string>>(
-    () => allStationAssignments.value[currentTournamentKey.value] ?? {},
-  );
-
-  const streamQueueLookup = computed(() => {
-    const streamMap = new Map<string, string>();
-    const stationMap = new Map<string, string>();
-    for (const item of streamQueue.value) {
-      const sName = item.stream?.streamName?.trim() || '';
-      for (const set of item.sets ?? []) {
-        if (!set.id) continue;
-        if (sName && !streamMap.has(set.id)) streamMap.set(set.id, sName);
-        if (set.stationName && !stationMap.has(set.id)) stationMap.set(set.id, set.stationName);
-      }
-    }
-    return { streamMap, stationMap };
-  });
-
-  const getMatchStationAndStream = (
-    match: Pick<BracketSet, 'id' | 'stationName' | 'streamName'>,
-  ): { stationName?: string; streamName?: string } => {
-    const manualStation = stationAssignments.value[match.id];
-    const stationName =
-      manualStation ||
-      match.stationName ||
-      streamQueueLookup.value.stationMap.get(match.id) ||
-      undefined;
-    const streamName =
-      match.streamName || streamQueueLookup.value.streamMap.get(match.id) || undefined;
-    return { stationName, streamName };
-  };
-
-  const availableStationFilters = computed<string[]>(() => {
-    const names = new Set<string>();
-    for (const val of Object.values(stationAssignments.value)) {
-      if (val.trim()) names.add(val.trim());
-    }
-    for (const m of matches.value) {
-      const { stationName, streamName } = getMatchStationAndStream(m);
-      if (stationName) names.add(stationName);
-      if (streamName) names.add(streamName);
-    }
-    for (const item of streamQueue.value) {
-      const sName = item.stream?.streamName?.trim();
-      if (sName) names.add(sName);
-      for (const set of item.sets ?? []) {
-        if (set.stationName?.trim()) names.add(set.stationName.trim());
-      }
-    }
-    return Array.from(names).sort((a, b) =>
-      a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }),
-    );
-  });
-
-  const stationMenuPresets = computed<string[]>(() => {
-    const remoteNames = tournamentStations.value.map((s) => s.name);
-    const activeProvider = provider.value || attached.value.provider;
-    const isStartggWithRemote = activeProvider === 'startgg' && remoteNames.length > 0;
-    const base = isStartggWithRemote
-      ? []
-      : ['Main Stream', 'Setup 1', 'Setup 2', 'Setup 3', 'Setup 4'];
-    return Array.from(new Set([...remoteNames, ...base, ...availableStationFilters.value]));
-  });
-
-  const setLocalStationOverride = (matchId: string, stationName: string | null) => {
-    const key = currentTournamentKey.value;
-    const current = { ...(allStationAssignments.value[key] ?? {}) };
-    const trimmed = stationName?.trim() ?? '';
-    if (trimmed) {
-      current[matchId] = trimmed;
-    } else {
-      delete current[matchId];
-    }
-    allStationAssignments.value = {
-      ...allStationAssignments.value,
-      [key]: current,
-    };
-    writeJsonStorage(LS_KEYS.STATION_ASSIGNMENTS_BY_TOURNAMENT, allStationAssignments.value);
-  };
-
-  const applyRemoteStationToMatch = (matchId: string, stationName?: string) => {
-    const target = matches.value.find((m) => m.id === matchId);
-    if (target) {
-      target.stationName = stationName;
-    }
-    if (activeMatchSnapshot.value?.id === matchId) {
-      activeMatchSnapshot.value.stationName = stationName;
-    }
-    for (const item of streamQueue.value) {
-      for (const sqSet of item.sets ?? []) {
-        if (sqSet.id === matchId) {
-          sqSet.stationName = stationName;
-        }
-      }
-    }
-  };
+  const { reportHistory, combinedReportHistory, recordReportHistory, removeReportHistoryEntry } =
+    createReportHistoryHelpers({
+      allReportHistory,
+      currentTournamentKey,
+      currentTournamentSlug,
+      provider,
+      attached,
+      matches,
+    });
 
   let contextGen = 0;
-  let stationsFetchSeq = 0;
   let eventsFetchSeq = 0;
   let phasesFetchSeq = 0;
   let groupsFetchSeq = 0;
   let setsFetchSeq = 0;
   let streamQueueFetchSeq = 0;
-
-  const fetchTournamentStations = async (options?: {
-    silent?: boolean;
-    provider?: 'startgg' | 'challonge';
-    slug?: string;
-  }): Promise<TournamentStation[]> => {
-    const prov = options?.provider || provider.value || attached.value.provider;
-    const slug =
-      options?.slug ||
-      (prov === 'startgg'
-        ? startggTournamentSlug.value || attached.value.tournamentSlug
-        : challongeTournamentSlug.value || attached.value.tournamentSlug);
-
-    if (!prov || !slug) {
-      tournamentStations.value = [];
-      return [];
-    }
-
-    const ctx = contextGen;
-    const seq = ++stationsFetchSeq;
-    try {
-      const method = prov === 'challonge' ? 'challonge:fetchStations' : 'startgg:fetchStations';
-      const fetched: TournamentStation[] = await appBridge.sendMessage(method, { slug });
-      if (ctx !== contextGen || seq !== stationsFetchSeq) {
-        return tournamentStations.value;
-      }
-      tournamentStations.value = Array.isArray(fetched) ? fetched : [];
-      return tournamentStations.value;
-    } catch (e) {
-      if (ctx !== contextGen || seq !== stationsFetchSeq) {
-        return tournamentStations.value;
-      }
-      if (!options?.silent) {
-        notifyError(getErrorMessage(e, String(e)));
-      }
-      return tournamentStations.value;
-    }
-  };
-
-  const findMatchingStartggStation = (
-    stations: TournamentStation[],
-    rawInput: string,
-  ): TournamentStation | undefined => {
-    const trimmed = rawInput.trim();
-    if (!trimmed) return undefined;
-    const lower = trimmed.toLowerCase();
-    const byName = stations.find((s) => s.name.trim().toLowerCase() === lower);
-    if (byName) return byName;
-
-    const numMatch = trimmed.match(/^(?:station\s*)?(\d+)$/i);
-    if (numMatch) {
-      const targetNum = Number(numMatch[1]);
-      return stations.find((s) => s.number === targetNum);
-    }
-    return undefined;
-  };
-
-  const setMatchStation = async (matchId: string, stationName: string | null) => {
-    const trimmed = stationName?.trim() ?? '';
-    const activeProvider = provider.value || attached.value.provider;
-
-    if (activeProvider === 'challonge') {
-      const slug = challongeTournamentSlug.value || attached.value.tournamentSlug;
-      if (!slug) {
-        setLocalStationOverride(matchId, trimmed || null);
-        return;
-      }
-
-      try {
-        const updatedStations: TournamentStation[] = await appBridge.sendMessage(
-          'challonge:assignStation',
-          {
-            slug,
-            matchId,
-            stationName: trimmed || null,
-          },
-        );
-        tournamentStations.value = Array.isArray(updatedStations)
-          ? updatedStations
-          : tournamentStations.value;
-
-        const stationByMatch = new Map<string, string>();
-        for (const st of tournamentStations.value) {
-          if (st.matchId) {
-            stationByMatch.set(st.matchId, st.name);
-          }
-        }
-        for (const m of matches.value) {
-          if (m.id === matchId || m.stationName || stationByMatch.has(m.id)) {
-            m.stationName = stationByMatch.get(m.id);
-          }
-        }
-        if (activeMatchSnapshot.value) {
-          activeMatchSnapshot.value.stationName = stationByMatch.get(activeMatchSnapshot.value.id);
-        }
-        // drop any local override so we show what Challonge actually has
-        setLocalStationOverride(matchId, null);
-        notifySuccess(
-          trimmed
-            ? t('stationAssignSuccess', { station: stationByMatch.get(matchId) || trimmed })
-            : t('stationClearSuccess'),
-        );
-        debouncedFetchChallongeMatches(slug);
-      } catch (e) {
-        notifyError(getErrorMessage(e, t('stationAssignFailed')));
-      }
-      return;
-    }
-
-    if (activeProvider === 'startgg') {
-      const slug = startggTournamentSlug.value || attached.value.tournamentSlug;
-      if (!trimmed) {
-        const matchObj = findMatchById(matchId);
-        const hadRemoteStation = Boolean(
-          matchObj?.stationName || streamQueueLookup.value.stationMap.get(matchId),
-        );
-        setLocalStationOverride(matchId, null);
-        if (hadRemoteStation) {
-          notifyInfo(t('stationStartggClearUnsupported'));
-        } else {
-          notifySuccess(t('stationClearSuccess'));
-        }
-        return;
-      }
-
-      let stations = tournamentStations.value;
-      if (stations.length === 0 && slug) {
-        stations = await fetchTournamentStations({ silent: true, provider: 'startgg', slug });
-      }
-
-      const matched = findMatchingStartggStation(stations, trimmed);
-      if (!matched) {
-        setLocalStationOverride(matchId, trimmed);
-        notifyWarning(t('stationStartggNotFoundLocal', { station: trimmed }));
-        return;
-      }
-
-      try {
-        await appBridge.sendMessage('startgg:assignStation', {
-          setId: matchId,
-          stationId: matched.id,
-        });
-        applyRemoteStationToMatch(matchId, matched.name);
-        setLocalStationOverride(matchId, null);
-        notifySuccess(t('stationAssignSuccess', { station: matched.name }));
-        if (startggGroupId.value) {
-          debouncedFetchStartggSets(startggGroupId.value);
-        }
-        if (slug) {
-          void fetchStartggStreamQueue(slug, { silent: true });
-        }
-      } catch (e) {
-        notifyError(getErrorMessage(e, t('stationAssignFailed')));
-      }
-      return;
-    }
-
-    setLocalStationOverride(matchId, trimmed || null);
-  };
+  let standingsFetchSeq = 0;
+  let detailsFetchSeq = 0;
+  let phaseSeedsFetchSeq = 0;
+  let participantsFetchSeq = 0;
+  let bracketSwitchSeq = 0;
 
   const findMatchById = (matchId: string): BracketSet | null => {
     const fromMatches = matches.value.find((m) => m.id === matchId);
@@ -658,66 +339,10 @@ export const useBracketStore = defineStore('bracket', () => {
     for (const item of streamQueue.value) {
       const sqSet = item.sets?.find((s) => s.id === matchId);
       if (sqSet) {
-        return {
-          id: sqSet.id,
-          fullRoundText: sqSet.fullRoundText,
-          round: 0,
-          player1: sqSet.player1,
-          player2: sqSet.player2,
-          state: 'pending',
-          identifier: sqSet.identifier,
-          stationName: sqSet.stationName,
-          streamName: item.stream?.streamName,
-        };
+        return streamQueueSetToBracketSet(sqSet, [], item.stream?.streamName);
       }
     }
     return null;
-  };
-
-  const recordReportHistory = (
-    match: BracketSet | null,
-    matchId: string,
-    winnerId: string,
-    scoresCsv?: string,
-  ) => {
-    const key = currentTournamentKey.value;
-    const prov = provider.value || attached.value.provider || 'startgg';
-    const existingList = allReportHistory.value[key] ?? [];
-    const entry: ReportHistoryEntry = {
-      id: `${matchId}:${Date.now()}`,
-      tournamentSlug: currentTournamentSlug.value,
-      provider: prov,
-      matchId,
-      fullRoundText: match?.fullRoundText || '',
-      player1: match?.player1
-        ? { id: match.player1.id, gamertag: match.player1.gamertag, team: match.player1.team }
-        : null,
-      player2: match?.player2
-        ? { id: match.player2.id, gamertag: match.player2.gamertag, team: match.player2.team }
-        : null,
-      winnerId,
-      scoresCsv: scoresCsv || '',
-      reportedAt: Date.now(),
-    };
-    const filtered = existingList.filter((item) => item.matchId !== matchId);
-    const updated = [entry, ...filtered].slice(0, MAX_REPORT_HISTORY_ENTRIES);
-    allReportHistory.value = {
-      ...allReportHistory.value,
-      [key]: updated,
-    };
-    writeJsonStorage(LS_KEYS.REPORT_HISTORY_BY_TOURNAMENT, allReportHistory.value);
-  };
-
-  const removeReportHistoryEntry = (entryId: string, matchId?: string) => {
-    const key = currentTournamentKey.value;
-    const existingList = allReportHistory.value[key] ?? [];
-    allReportHistory.value = {
-      ...allReportHistory.value,
-      [key]: existingList.filter(
-        (item) => item.id !== entryId && (matchId ? item.matchId !== matchId : true),
-      ),
-    };
-    writeJsonStorage(LS_KEYS.REPORT_HISTORY_BY_TOURNAMENT, allReportHistory.value);
   };
 
   let syncAddedMatchIds: Set<string> | null = null;
@@ -958,11 +583,14 @@ export const useBracketStore = defineStore('bracket', () => {
   const fetchStartggStandings = async (eventId?: string) => {
     const targetEventId = eventId || startggEventId.value || attached.value.startggEventId;
     if (!targetEventId) return;
+    const ctx = contextGen;
+    const seq = ++standingsFetchSeq;
     await runBracketAction(
       async () => {
         const fetched: BracketStanding[] = await appBridge.sendMessage('startgg:fetchStandings', {
           eventId: targetEventId,
         });
+        if (ctx !== contextGen || seq !== standingsFetchSeq) return;
         standings.value = fetched;
         const slug = startggTournamentSlug.value || attached.value.tournamentSlug || '';
         if (slug && fetched.length > 0) {
@@ -992,11 +620,14 @@ export const useBracketStore = defineStore('bracket', () => {
   const fetchChallongeStandings = async (slug?: string) => {
     const targetSlug = slug || challongeTournamentSlug.value || attached.value.tournamentSlug;
     if (!targetSlug) return;
+    const ctx = contextGen;
+    const seq = ++standingsFetchSeq;
     await runBracketAction(
       async () => {
         const fetched: BracketStanding[] = await appBridge.sendMessage('challonge:fetchStandings', {
           slug: targetSlug,
         });
+        if (ctx !== contextGen || seq !== standingsFetchSeq) return;
         standings.value = fetched;
         if (fetched.length > 0) {
           void usePlayerHistoryStore().recordStandingsSnapshot({
@@ -1026,6 +657,8 @@ export const useBracketStore = defineStore('bracket', () => {
   const fetchStartggTournamentDetails = async (slug?: string, options?: { silent?: boolean }) => {
     const targetSlug = slug || startggTournamentSlug.value || attached.value.tournamentSlug;
     if (!targetSlug) return null;
+    const ctx = contextGen;
+    const seq = ++detailsFetchSeq;
     return runBracketAction(
       async () => {
         const details: StartGGTournamentDetails = await appBridge.sendMessage(
@@ -1034,6 +667,7 @@ export const useBracketStore = defineStore('bracket', () => {
             slug: targetSlug,
           },
         );
+        if (ctx !== contextGen || seq !== detailsFetchSeq) return null;
         startggDetails.value = details;
         return details;
       },
@@ -1048,6 +682,8 @@ export const useBracketStore = defineStore('bracket', () => {
   const fetchChallongeTournamentDetails = async (slug?: string, options?: { silent?: boolean }) => {
     const targetSlug = slug || challongeTournamentSlug.value || attached.value.tournamentSlug;
     if (!targetSlug) return null;
+    const ctx = contextGen;
+    const seq = ++detailsFetchSeq;
     return runBracketAction(
       async () => {
         const details: ChallongeTournamentDetails = await appBridge.sendMessage(
@@ -1056,6 +692,7 @@ export const useBracketStore = defineStore('bracket', () => {
             slug: targetSlug,
           },
         );
+        if (ctx !== contextGen || seq !== detailsFetchSeq) return null;
         challongeDetails.value = details;
         return details;
       },
@@ -1073,11 +710,14 @@ export const useBracketStore = defineStore('bracket', () => {
       phaseSeeds.value = [];
       return [];
     }
+    const ctx = contextGen;
+    const seq = ++phaseSeedsFetchSeq;
     const result = await runBracketAction(
       async () => {
         const fetched: PhaseSeedEntry[] = await appBridge.sendMessage('startgg:fetchPhaseSeeds', {
           phaseId: targetPhaseId,
         });
+        if (ctx !== contextGen || seq !== phaseSeedsFetchSeq) return phaseSeeds.value;
         phaseSeeds.value = Array.isArray(fetched) ? fetched : [];
         return phaseSeeds.value;
       },
@@ -1108,62 +748,41 @@ export const useBracketStore = defineStore('bracket', () => {
     return ok === true;
   };
 
-  const runStationMutation = (
-    method: string,
-    payload: Record<string, unknown>,
-    successMsg: string,
-    errorFallback: string,
-    afterSuccess?: () => void,
-  ): Promise<TournamentStation[] | null> =>
-    runBracketAction(
-      async () => {
-        const updated: TournamentStation[] = await appBridge.sendMessage(method, payload);
-        tournamentStations.value = Array.isArray(updated) ? updated : tournamentStations.value;
-        notifySuccess(successMsg);
-        afterSuccess?.();
-        return tournamentStations.value;
-      },
-      { errorFallback },
-    );
-
-  const createStartggStation = async (number: number) => {
-    const slug = startggTournamentSlug.value || attached.value.tournamentSlug;
-    if (!slug) return null;
-    return runStationMutation(
-      'startgg:createStation',
-      { slug, tournamentId: startggDetails.value?.id, number },
-      t('stationCreateSuccess'),
-      t('stationCreateFailed'),
-    );
-  };
-
-  const deleteStartggStation = async (stationId: string) => {
-    const slug = startggTournamentSlug.value || attached.value.tournamentSlug;
-    if (!slug) return null;
-    return runStationMutation(
-      'startgg:deleteStation',
-      { slug, stationId },
-      t('stationDeleteSuccess'),
-      t('stationDeleteFailed'),
-    );
-  };
-
-  const createChallongeStation = (slug: string, name: string, streamUrl?: string) =>
-    runStationMutation(
-      'challonge:createStation',
-      { slug, name, streamUrl: streamUrl?.trim() || undefined },
-      t('stationCreateSuccess'),
-      t('stationCreateFailed'),
-    );
-
-  const deleteChallongeStation = (slug: string, stationId: string) =>
-    runStationMutation(
-      'challonge:deleteStation',
-      { slug, stationId },
-      t('stationDeleteSuccess'),
-      t('stationDeleteFailed'),
-      () => debouncedFetchChallongeMatches(slug),
-    );
+  const {
+    stationAssignments,
+    getMatchStationAndStream,
+    availableStationFilters,
+    stationMenuPresets,
+    fetchTournamentStations,
+    setMatchStation,
+    createStartggStation,
+    deleteStartggStation,
+    createChallongeStation,
+    deleteChallongeStation,
+  } = createStationActions({
+    provider,
+    attached,
+    startggTournamentSlug,
+    challongeTournamentSlug,
+    startggGroupId,
+    startggDetails,
+    matches,
+    activeMatchSnapshot,
+    streamQueue,
+    tournamentStations,
+    allStationAssignments,
+    currentTournamentKey,
+    getContextGen: () => contextGen,
+    findMatchById,
+    runBracketAction,
+    debouncedFetchChallongeMatches: (slug) => debouncedFetchChallongeMatches(slug),
+    debouncedFetchStartggSets: (groupId) => debouncedFetchStartggSets(groupId),
+    fetchStartggStreamQueue,
+    notifySuccess,
+    notifyError,
+    notifyWarning,
+    notifyInfo,
+  });
 
   const applyReportedScoreToMatch = (match: BracketSet, winnerId: string, scoresCsv?: string) => {
     match.state = 'completed';
@@ -1179,6 +798,13 @@ export const useBracketStore = defineStore('bracket', () => {
     if (match.player2 && Number.isFinite(p2Score)) {
       match.player2 = { ...match.player2, score: p2Score };
     }
+  };
+
+  const applyResetToMatch = (match: BracketSet) => {
+    match.state = 'pending';
+    match.winnerId = undefined;
+    if (match.player1) match.player1 = { ...match.player1, score: null };
+    if (match.player2) match.player2 = { ...match.player2, score: null };
   };
 
   const refreshActiveBracket = async (options?: {
@@ -1201,8 +827,11 @@ export const useBracketStore = defineStore('bracket', () => {
         tasks.push(fetchTournamentStations({ silent: true, provider: 'startgg' }));
       }
       await Promise.all(tasks);
-    } else if (provider.value === 'challonge' && challongeTournamentSlug.value) {
-      await fetchChallongeMatches(challongeTournamentSlug.value, { silent });
+    } else if (provider.value === 'challonge') {
+      const slug = challongeTournamentSlug.value || attached.value.tournamentSlug;
+      if (slug) {
+        await fetchChallongeMatches(slug, { silent });
+      }
     }
   };
 
@@ -1465,15 +1094,23 @@ export const useBracketStore = defineStore('bracket', () => {
           });
         }
 
-        if (match) {
-          match.state = 'pending';
-          match.winnerId = undefined;
-          if (match.player1) match.player1.score = null;
-          if (match.player2) match.player2.score = null;
+        if (match) applyResetToMatch(match);
+        if (activeMatchSnapshot.value?.id === matchId) {
+          applyResetToMatch(activeMatchSnapshot.value);
+        }
+        for (const item of streamQueue.value) {
+          for (const sqSet of item.sets ?? []) {
+            if (sqSet.id === matchId) {
+              sqSet.state = 'pending';
+            }
+          }
         }
 
-        if (provider.value === 'startgg' && startggGroupId.value) {
-          debouncedFetchStartggSets(startggGroupId.value);
+        if (provider.value === 'startgg') {
+          if (startggGroupId.value) debouncedFetchStartggSets(startggGroupId.value);
+          if (startggTournamentSlug.value || attached.value.tournamentSlug) {
+            void fetchStartggStreamQueue(undefined, { silent: true });
+          }
         } else if (provider.value === 'challonge' && challongeTournamentSlug.value) {
           debouncedFetchChallongeMatches(challongeTournamentSlug.value);
         }
@@ -1627,6 +1264,9 @@ export const useBracketStore = defineStore('bracket', () => {
     syncCurrentPresetMetadata: (name) => syncCurrentPresetMetadata(name),
     removeSavedTournament: (key) => removeSavedTournament(key),
     detachTournament: () => detachTournament(),
+    getContextGen: () => contextGen,
+    nextParticipantsSeq: () => ++participantsFetchSeq,
+    getParticipantsSeq: () => participantsFetchSeq,
   });
 
   const upsertSavedTournament = (
@@ -1729,14 +1369,91 @@ export const useBracketStore = defineStore('bracket', () => {
     notifySuccess(t('bracketAttachSuccess'));
   };
 
+  const resetTransientTournamentState = () => {
+    contextGen += 1;
+    debouncedFetchStartggSets.cancel();
+    debouncedFetchChallongeMatches.cancel();
+    activeMatchId.value = null;
+    activeMatchSnapshot.value = null;
+    activeMatchStartedAt.value = null;
+    persistStorageValue(LS_KEYS.ACTIVE_MATCH_STARTED_AT, null);
+    knownPlayableIds = null;
+    knownStreamQueueIds = null;
+    newPlayableMatchIds.value = [];
+    newStreamQueueSetIds.value = [];
+    selectedStationFilter.value = STATION_FILTER_ALL;
+    streamQueue.value = [];
+    standings.value = [];
+    tournamentStations.value = [];
+    challongeDetails.value = null;
+    startggDetails.value = null;
+    phaseSeeds.value = [];
+    challongeParticipants.value = [];
+  };
+
+  const pinTournament = (input: {
+    provider: 'startgg' | 'challonge';
+    slug: string;
+    name?: string;
+    startgg?: {
+      events: BracketEvent[];
+      phases: BracketPhase[];
+      groups: BracketPhaseGroup[];
+      eventId: string;
+      phaseId: string;
+      groupId: string;
+    };
+  }) => {
+    resetTransientTournamentState();
+    matches.value = [];
+    provider.value = input.provider;
+
+    if (input.provider === 'startgg') {
+      challongeTournamentSlug.value = '';
+      startggTournamentSlug.value = input.slug;
+      events.value = input.startgg?.events ?? [];
+      phases.value = input.startgg?.phases ?? [];
+      groups.value = input.startgg?.groups ?? [];
+      startggEventId.value = input.startgg?.eventId ?? '';
+      startggPhaseId.value = input.startgg?.phaseId ?? '';
+      startggGroupId.value = input.startgg?.groupId ?? '';
+      attachTournament(input.name);
+      if (startggGroupId.value) {
+        void fetchStartggSets(startggGroupId.value);
+      }
+      void fetchStartggStreamQueue(input.slug, { silent: true });
+      void fetchTournamentStations({ silent: true, provider: 'startgg', slug: input.slug });
+      void fetchStartggTournamentDetails(input.slug, { silent: true });
+    } else {
+      startggTournamentSlug.value = '';
+      startggEventId.value = '';
+      startggPhaseId.value = '';
+      startggGroupId.value = '';
+      events.value = [];
+      phases.value = [];
+      groups.value = [];
+      challongeTournamentSlug.value = input.slug;
+      attachTournament(input.name);
+      void fetchChallongeMatches(input.slug);
+    }
+  };
+
   const switchStartggEvent = async (eventId: string) => {
     if (!eventId || provider.value !== 'startgg') return;
+    const ctx = contextGen;
+    const switchSeq = ++bracketSwitchSeq;
+    debouncedFetchStartggSets.cancel();
     activeMatchId.value = null;
     activeMatchSnapshot.value = null;
     knownPlayableIds = null;
     newPlayableMatchIds.value = [];
+    standings.value = [];
+    standingsFetchSeq += 1;
+    phaseSeeds.value = [];
+    phaseSeedsFetchSeq += 1;
 
     await fetchStartggPhases(eventId, { autoSelectFirst: true });
+    if (ctx !== contextGen || switchSeq !== bracketSwitchSeq) return;
 
     if (attached.value.provider === 'startgg') {
       attached.value = {
@@ -1752,10 +1469,16 @@ export const useBracketStore = defineStore('bracket', () => {
 
   const switchStartggPhase = async (phaseId: string) => {
     if (!phaseId || provider.value !== 'startgg') return;
+    const ctx = contextGen;
+    const switchSeq = ++bracketSwitchSeq;
+    debouncedFetchStartggSets.cancel();
     knownPlayableIds = null;
     newPlayableMatchIds.value = [];
+    phaseSeeds.value = [];
+    phaseSeedsFetchSeq += 1;
 
     await fetchStartggGroups(phaseId, { autoSelectFirst: true });
+    if (ctx !== contextGen || switchSeq !== bracketSwitchSeq) return;
 
     if (attached.value.provider === 'startgg') {
       attached.value = {
@@ -1769,10 +1492,14 @@ export const useBracketStore = defineStore('bracket', () => {
 
   const switchStartggGroup = async (groupId: string) => {
     if (!groupId || provider.value !== 'startgg') return;
+    const ctx = contextGen;
+    const switchSeq = ++bracketSwitchSeq;
+    debouncedFetchStartggSets.cancel();
     knownPlayableIds = null;
     newPlayableMatchIds.value = [];
 
     await fetchStartggSets(groupId);
+    if (ctx !== contextGen || switchSeq !== bracketSwitchSeq) return;
 
     if (attached.value.provider === 'startgg') {
       attached.value = {
@@ -1784,23 +1511,8 @@ export const useBracketStore = defineStore('bracket', () => {
   };
 
   const quickSwitchTournament = async (entry: SavedTournamentEntry) => {
-    const switchCtx = ++contextGen;
-    debouncedFetchStartggSets.cancel();
-    debouncedFetchChallongeMatches.cancel();
-    activeMatchId.value = null;
-    activeMatchSnapshot.value = null;
-    knownPlayableIds = null;
-    knownStreamQueueIds = null;
-    newPlayableMatchIds.value = [];
-    newStreamQueueSetIds.value = [];
-    selectedStationFilter.value = STATION_FILTER_ALL;
-    streamQueue.value = [];
-    standings.value = [];
-    tournamentStations.value = [];
-    challongeDetails.value = null;
-    startggDetails.value = null;
-    phaseSeeds.value = [];
-    challongeParticipants.value = [];
+    resetTransientTournamentState();
+    const switchCtx = contextGen;
     provider.value = entry.provider;
 
     if (entry.provider === 'challonge') {
@@ -1884,26 +1596,8 @@ export const useBracketStore = defineStore('bracket', () => {
   };
 
   const detachTournament = () => {
-    contextGen += 1;
-    debouncedFetchStartggSets.cancel();
-    debouncedFetchChallongeMatches.cancel();
-    activeMatchId.value = null;
-    activeMatchSnapshot.value = null;
-    activeMatchStartedAt.value = null;
-    persistStorageValue(LS_KEYS.ACTIVE_MATCH_STARTED_AT, null);
+    resetTransientTournamentState();
     matches.value = [];
-    streamQueue.value = [];
-    standings.value = [];
-    tournamentStations.value = [];
-    challongeDetails.value = null;
-    startggDetails.value = null;
-    phaseSeeds.value = [];
-    challongeParticipants.value = [];
-    knownPlayableIds = null;
-    knownStreamQueueIds = null;
-    newStreamQueueSetIds.value = [];
-    newPlayableMatchIds.value = [];
-    selectedStationFilter.value = STATION_FILTER_ALL;
     attached.value = {
       provider: null,
       tournamentSlug: null,
@@ -1946,12 +1640,16 @@ export const useBracketStore = defineStore('bracket', () => {
         if (newAttached.provider === 'challonge') {
           fetchChallongeMatches(newAttached.tournamentSlug);
         } else if (newAttached.provider === 'startgg') {
+          const ctx = contextGen;
           fetchStartggEvents(newAttached.tournamentSlug).then(async () => {
+            if (ctx !== contextGen) return;
             if (newAttached.startggEventId && startggEventId.value !== newAttached.startggEventId) {
               await fetchStartggPhases(newAttached.startggEventId);
+              if (ctx !== contextGen) return;
             }
             if (newAttached.startggPhaseId && startggPhaseId.value !== newAttached.startggPhaseId) {
               await fetchStartggGroups(newAttached.startggPhaseId);
+              if (ctx !== contextGen) return;
             }
             if (newAttached.startggGroupId && startggGroupId.value !== newAttached.startggGroupId) {
               debouncedFetchStartggSets(newAttached.startggGroupId);
@@ -2065,6 +1763,7 @@ export const useBracketStore = defineStore('bracket', () => {
     markMatchInProgress,
     attached,
     attachTournament,
+    pinTournament,
     detachTournament,
   };
 });

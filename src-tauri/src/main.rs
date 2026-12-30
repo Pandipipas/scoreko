@@ -106,16 +106,13 @@ fn run_app() -> Result<()> {
 
     builder
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            if let tauri::WindowEvent::CloseRequested { .. } = event {
                 if window.label() == "main" {
                     if let Some(replicants) = window.app_handle().try_state::<Arc<ReplicantStore>>()
                     {
                         replicants.flush_all_sync();
                     }
                     window.app_handle().exit(0);
-                } else if window.label() == "update" || window.label() == "changelog" {
-                    api.prevent_close();
-                    let _ = window.hide();
                 }
             }
         })
@@ -220,48 +217,38 @@ fn run_app() -> Result<()> {
             let parsed_url = Url::parse(&paths.main_dashboard_url)
                 .with_context(|| format!("Invalid dashboard URL: {}", paths.main_dashboard_url))?;
 
-            let _main_win = if let Some(existing) = app.get_webview_window(&window_options.label) {
-                let _ = existing.navigate(parsed_url);
-                let _ = existing.eval(&window_options.initialization_script);
-                let _ = existing.unminimize();
-                let _ = existing.show();
-                let _ = existing.set_focus();
-                existing
-            } else {
-                #[cfg_attr(not(windows), allow(unused_mut))]
-                let mut win_builder = tauri::WebviewWindowBuilder::new(
-                    app,
-                    &window_options.label,
-                    tauri::WebviewUrl::External(parsed_url),
+            #[cfg_attr(not(windows), allow(unused_mut))]
+            let mut win_builder = tauri::WebviewWindowBuilder::new(
+                app,
+                &window_options.label,
+                tauri::WebviewUrl::External(parsed_url),
+            )
+            .title(&window_options.title)
+            .inner_size(window_options.width, window_options.height)
+            .min_inner_size(window_options.min_width, window_options.min_height)
+            .background_color(Color(15, 15, 15, 255))
+            .visible(true)
+            .initialization_script(&window_options.initialization_script)
+            .on_navigation(move |url| {
+                scoreko_lib::navigation::handle_navigation_request(
+                    url.as_str(),
+                    &dashboard_url_for_nav,
                 )
-                .title(&window_options.title)
-                .inner_size(window_options.width, window_options.height)
-                .min_inner_size(window_options.min_width, window_options.min_height)
-                .background_color(Color(15, 15, 15, 255))
-                .visible(true)
-                .initialization_script(&window_options.initialization_script)
-                .on_navigation(move |url| {
-                    scoreko_lib::navigation::handle_navigation_request(
-                        url.as_str(),
-                        &dashboard_url_for_nav,
-                    )
-                })
-                .on_new_window(|url, _features| {
-                    scoreko_lib::navigation::handle_new_window_request(url.as_str());
-                    tauri::webview::NewWindowResponse::Deny
-                });
+            })
+            .on_new_window(|url, _features| {
+                scoreko_lib::navigation::handle_new_window_request(url.as_str());
+                tauri::webview::NewWindowResponse::Deny
+            });
 
-                #[cfg(windows)]
-                if let Ok(img) = tauri::image::Image::from_app_icon_resource(32) {
-                    win_builder = win_builder.icon(img)?;
-                }
+            #[cfg(windows)]
+            if let Ok(img) = tauri::image::Image::from_app_icon_resource(32) {
+                win_builder = win_builder.icon(img)?;
+            }
 
-                let win = win_builder.build()?;
-                win.unminimize()?;
-                win.show()?;
-                win.set_focus()?;
-                win
-            };
+            let main_win = win_builder.build()?;
+            main_win.unminimize()?;
+            main_win.show()?;
+            main_win.set_focus()?;
 
             info!(
                 scope = "window",

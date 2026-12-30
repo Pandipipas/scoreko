@@ -15,5 +15,6 @@
 
 - **OS:** <!-- e.g. Windows 11, Ubuntu 24.04 -->
 - [ ] Tested locally (`npm run app:dev`)
-- [ ] Frontend checks pass (`npm run check`)
+- [ ] Frontend checks pass (`npm run version:check`, `npm run check`, `npm run build`)
 - [ ] Rust checks pass (`cargo fmt --check`, `cargo clippy`, `cargo test`)
+- [ ] Screenshots attached (if changing UI or overlays)

@@ -3,6 +3,7 @@ import { reactive, ref, toRaw, watch } from 'vue';
 export interface UseReplicantOptions<T> {
   defaultValue?: T;
   debounceMs?: number;
+  readOnly?: boolean;
 }
 
 export interface Replicant<T> {
@@ -11,8 +12,16 @@ export interface Replicant<T> {
   save: (immediate?: boolean) => void;
 }
 
+export interface SendMessageOptions {
+  timeoutMs?: number;
+}
+
 export interface BridgeClient {
-  sendMessage: <T = unknown>(messageName: string, data?: unknown) => Promise<T>;
+  sendMessage: <T = unknown>(
+    messageName: string,
+    data?: unknown,
+    options?: SendMessageOptions,
+  ) => Promise<T>;
 }
 
 interface RpcResponsePayload<T = unknown> {
@@ -61,8 +70,11 @@ interface InternalReplicantEntry {
   lastSyncedJson: string | undefined;
   initialized: boolean;
   applyingRemote: boolean;
+  dirty: boolean;
+  saveSeq: number;
   debounceTimer?: ReturnType<typeof setTimeout> | null;
   flushPendingSave?: (keepalive?: boolean) => void;
+  flushDirty?: (keepalive?: boolean) => void;
 }
 
 class BridgeError extends Error {
@@ -82,6 +94,7 @@ export const serverSnapshot = new Map<string, unknown>();
 export type WsConnectionStatus = 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
 
 export const wsConnectionStatus = ref<WsConnectionStatus>('connecting');
+export const wsInitialized = ref(false);
 
 const WS_HEARTBEAT_INTERVAL_MS = 25_000;
 const WS_PONG_TIMEOUT_MS = 10_000;
@@ -188,13 +201,27 @@ export function isEqual(a: unknown, b: unknown): boolean {
 }
 
 function applyRemoteReplicantValue(name: string, value: unknown): void {
-  const incomingJson = JSON.stringify(value);
-  serverSnapshot.set(name, cloneFromJson(value, incomingJson));
-
   const entry = replicantEntries.get(name);
   if (!entry) {
+    serverSnapshot.set(name, value);
     return;
   }
+
+  const incomingJson = JSON.stringify(value);
+
+  // Keep failed/in-flight local writes alive across reconnect init until confirmed by server.
+  if (entry.dirty) {
+    if (isEqual(value, entry.replicant.data)) {
+      entry.dirty = false;
+      entry.lastSyncedJson = incomingJson;
+      entry.initialized = true;
+      entry.replicant.changed = false;
+      serverSnapshot.set(name, cloneFromJson(value, incomingJson));
+    }
+    return;
+  }
+
+  serverSnapshot.set(name, cloneFromJson(value, incomingJson));
 
   if (entry.initialized && isEqual(value, entry.replicant.data)) {
     if (entry.debounceTimer) {
@@ -233,36 +260,77 @@ function applyRemoteReplicantValue(name: string, value: unknown): void {
 const MAX_KEEPALIVE_BODY_BYTES = 60_000;
 
 function sendReplicantSet(
-  name: string,
+  entry: InternalReplicantEntry,
   value: unknown,
-  options?: { serialized?: string; keepalive?: boolean },
+  options: { serialized: string; keepalive?: boolean; seq: number },
 ): void {
-  const serialized = options?.serialized ?? JSON.stringify(value);
-  serverSnapshot.set(name, cloneFromJson(value, serialized));
+  const { name } = entry;
+  const { serialized, keepalive, seq } = options;
 
   if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(
-      JSON.stringify({
-        type: 'replicant:set',
-        name,
-        value,
-      }),
-    );
-    return;
+    try {
+      ws.send(
+        JSON.stringify({
+          type: 'replicant:set',
+          name,
+          value,
+        }),
+      );
+      if (entry.saveSeq === seq) {
+        entry.lastSyncedJson = serialized;
+        entry.dirty = false;
+        entry.initialized = true;
+        entry.replicant.changed = false;
+        serverSnapshot.set(name, cloneFromJson(value, serialized));
+      }
+      return;
+    } catch (err) {
+      console.error(`[bridge] Failed to send replicant "${name}" over WebSocket:`, err);
+    }
   }
 
-  // fall back to HTTP PUT if the socket isn't up yet
+  // fall back to HTTP PUT if the socket isn't up yet or ws.send threw
   if (typeof window !== 'undefined' && typeof fetch === 'function') {
-    const useKeepalive =
-      Boolean(options?.keepalive) && serialized.length <= MAX_KEEPALIVE_BODY_BYTES;
+    entry.dirty = true;
+    entry.replicant.changed = true;
+    const useKeepalive = Boolean(keepalive) && serialized.length <= MAX_KEEPALIVE_BODY_BYTES;
     void fetch(`/api/replicants/${encodeURIComponent(name)}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: serialized,
       ...(useKeepalive ? { keepalive: true } : {}),
-    }).catch((err) => {
-      console.error(`[bridge] Failed to persist replicant "${name}" via HTTP:`, err);
-    });
+    })
+      .then((response) => {
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+        if (entry.saveSeq === seq) {
+          entry.lastSyncedJson = serialized;
+          entry.dirty = false;
+          entry.initialized = true;
+          entry.replicant.changed = false;
+          serverSnapshot.set(name, cloneFromJson(value, serialized));
+        }
+      })
+      .catch((err) => {
+        console.error(`[bridge] Failed to persist replicant "${name}" via HTTP:`, err);
+        if (entry.saveSeq === seq) {
+          entry.dirty = true;
+          entry.replicant.changed = true;
+        }
+      });
+    return;
+  }
+
+  entry.dirty = true;
+  entry.replicant.changed = true;
+}
+
+function retryDirtyReplicants(): void {
+  for (const entry of replicantEntries.values()) {
+    if (entry.dirty && !entry.debounceTimer && entry.flushDirty) {
+      entry.flushDirty(false);
+    }
   }
 }
 
@@ -292,6 +360,8 @@ export function handleWsMessage(rawOrMsg: string | WsServerMessage): void {
           applyRemoteReplicantValue(name, val);
         }
       }
+      wsInitialized.value = true;
+      retryDirtyReplicants();
     } else if (msg.type === 'replicant:update') {
       applyRemoteReplicantValue(msg.name, msg.value);
     } else if (msg.type === 'shortcut:action') {
@@ -392,6 +462,8 @@ export function useReplicant<T>(name: string, options?: UseReplicantOptions<T>):
     lastSyncedJson: hasSnapshot ? JSON.stringify(initialValue) : undefined,
     initialized: hasSnapshot,
     applyingRemote: false,
+    dirty: false,
+    saveSeq: 0,
     replicant: null as unknown as Replicant<unknown>,
   };
 
@@ -409,15 +481,14 @@ export function useReplicant<T>(name: string, options?: UseReplicantOptions<T>):
       return;
     }
     const serialized = JSON.stringify(toRaw(replicant.data));
-    if (serialized === entry.lastSyncedJson) {
+    if (!entry.dirty && serialized === entry.lastSyncedJson) {
       replicant.changed = false;
       return;
     }
-    entry.lastSyncedJson = serialized;
-    entry.initialized = true;
-    replicant.changed = false;
-    sendReplicantSet(name, JSON.parse(serialized) as unknown, { serialized, keepalive });
+    const seq = ++entry.saveSeq;
+    sendReplicantSet(entry, JSON.parse(serialized) as unknown, { serialized, keepalive, seq });
   };
+  entry.flushDirty = flushSave;
 
   const save = (immediate = false): void => {
     if (replicant.data === undefined) {
@@ -449,35 +520,53 @@ export function useReplicant<T>(name: string, options?: UseReplicantOptions<T>):
   entry.replicant = replicant as Replicant<unknown>;
   replicantEntries.set(name, entry);
 
-  watch(
-    () => replicant.data,
-    (newVal) => {
-      if (entry.applyingRemote || newVal === undefined) {
-        return;
-      }
-      if (debounceMs > 0) {
-        replicant.changed = true;
-        save(false);
-        return;
-      }
-      const rawData = toRaw(newVal);
-      const serialized = JSON.stringify(rawData);
-      if (serialized !== entry.lastSyncedJson) {
-        replicant.changed = true;
-        save(false);
-      }
-    },
-    { deep: true, flush: 'sync' },
-  );
+  if (!options?.readOnly) {
+    watch(
+      () => replicant.data,
+      (newVal) => {
+        if (entry.applyingRemote || newVal === undefined) {
+          return;
+        }
+        if (debounceMs > 0) {
+          replicant.changed = true;
+          save(false);
+          return;
+        }
+        const rawData = toRaw(newVal);
+        const serialized = JSON.stringify(rawData);
+        if (serialized !== entry.lastSyncedJson) {
+          replicant.changed = true;
+          save(false);
+        }
+      },
+      { deep: true, flush: 'sync' },
+    );
+  }
 
   if (!hasSnapshot && ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ type: 'replicant:get', name }));
+    try {
+      ws.send(JSON.stringify({ type: 'replicant:get', name }));
+    } catch (err) {
+      console.error(`[bridge] Failed to request replicant "${name}" over WebSocket:`, err);
+    }
   }
 
   return replicant;
 }
 
-async function sendMessageImpl<T = unknown>(messageName: string, payload?: unknown): Promise<T> {
+const DEFAULT_RPC_TIMEOUT_MS = 30_000;
+
+async function sendMessageImpl<T = unknown>(
+  messageName: string,
+  payload?: unknown,
+  options?: SendMessageOptions,
+): Promise<T> {
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
+  const signal =
+    timeoutMs > 0 && typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+      ? AbortSignal.timeout(timeoutMs)
+      : undefined;
+
   try {
     const response = await fetch('/api/rpc', {
       method: 'POST',
@@ -486,6 +575,7 @@ async function sendMessageImpl<T = unknown>(messageName: string, payload?: unkno
         method: messageName,
         params: payload === undefined ? null : payload,
       }),
+      ...(signal ? { signal } : {}),
     });
 
     let body: RpcResponsePayload<T> | null = null;
@@ -503,9 +593,13 @@ async function sendMessageImpl<T = unknown>(messageName: string, payload?: unkno
 
     return body.data as T;
   } catch (err) {
-    throw err instanceof BridgeError
-      ? err
-      : new BridgeError(err instanceof Error ? err.message : String(err));
+    if (err instanceof BridgeError) {
+      throw err;
+    }
+    if (err instanceof Error && err.name === 'TimeoutError') {
+      throw new BridgeError(`RPC "${messageName}" timed out after ${timeoutMs}ms`);
+    }
+    throw new BridgeError(err instanceof Error ? err.message : String(err));
   }
 }
 
@@ -517,6 +611,8 @@ function flushAllPendingReplicants(): void {
   for (const entry of replicantEntries.values()) {
     if (entry.flushPendingSave) {
       entry.flushPendingSave(true);
+    } else if (entry.dirty && entry.flushDirty) {
+      entry.flushDirty(true);
     }
   }
 }

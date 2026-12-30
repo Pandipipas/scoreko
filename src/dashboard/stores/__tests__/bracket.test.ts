@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { useBracketStore, formatReportHistoryScore } from '../bracket';
+import { areChallongeEditFormsEqual, buildChallongeEditForm } from '../bracket/challonge-actions';
 import { appBridge } from '@/bridge/client';
 import { LS_KEYS } from '@/shared/constants';
 import type { BracketSet } from '@/types';
@@ -594,5 +595,236 @@ describe('useBracketStore TO live workflow', () => {
       action: 'reopen',
     });
     expect(store.combinedReportHistory.find((e) => e.matchId === 'm2')).toBeUndefined();
+  });
+
+  it('keeps pinned start.gg tournament intact when createChallongeTournament runs and switches cleanly on pinTournament', async () => {
+    const store = useBracketStore();
+    store.pinTournament({
+      provider: 'startgg',
+      slug: 'tournament/evo',
+      name: 'EVO',
+      startgg: {
+        events: [{ id: 'ev-1', name: 'SF6' }],
+        phases: [{ id: 'ph-1', name: 'Top 8' }],
+        groups: [{ id: 'gr-1', name: 'Final' }],
+        eventId: 'ev-1',
+        phaseId: 'ph-1',
+        groupId: 'gr-1',
+      },
+    });
+    expect(store.provider).toBe('startgg');
+    expect(store.attached.provider).toBe('startgg');
+    expect(store.startggGroupId).toBe('gr-1');
+
+    sendMessageMock.mockResolvedValueOnce({ slug: 'draft-weekly', name: 'Draft Weekly' });
+    const created = await store.createChallongeTournament({
+      name: 'Draft Weekly',
+      tournamentType: 'double elimination',
+    });
+    expect(created?.slug).toBe('draft-weekly');
+    expect(store.provider).toBe('startgg');
+    expect(store.challongeTournamentSlug).toBe('');
+    expect(store.attached.provider).toBe('startgg');
+    expect(store.attached.tournamentSlug).toBe('tournament/evo');
+
+    store.pinTournament({
+      provider: 'challonge',
+      slug: 'draft-weekly',
+      name: 'Draft Weekly',
+    });
+    expect(store.provider).toBe('challonge');
+    expect(store.challongeTournamentSlug).toBe('draft-weekly');
+    expect(store.startggTournamentSlug).toBe('');
+    expect(store.startggGroupId).toBe('');
+    expect(store.attached.provider).toBe('challonge');
+    expect(store.attached.tournamentSlug).toBe('draft-weekly');
+  });
+
+  it('ignores stale details, standings, phase seeds, and participants responses after switching tournaments', async () => {
+    let resolveDetails!: (v: unknown) => void;
+    let resolveStandings!: (v: unknown) => void;
+    let resolveSeeds!: (v: unknown) => void;
+    let resolveParticipants!: (v: unknown) => void;
+
+    sendMessageMock.mockImplementation((channel: string) => {
+      if (channel === 'startgg:fetchTournamentDetails') {
+        return new Promise((resolve) => {
+          resolveDetails = resolve;
+        });
+      }
+      if (channel === 'startgg:fetchStandings') {
+        return new Promise((resolve) => {
+          resolveStandings = resolve;
+        });
+      }
+      if (channel === 'startgg:fetchPhaseSeeds') {
+        return new Promise((resolve) => {
+          resolveSeeds = resolve;
+        });
+      }
+      if (channel === 'challonge:fetchTournamentPlayers') {
+        return new Promise((resolve) => {
+          resolveParticipants = resolve;
+        });
+      }
+      return Promise.resolve([]);
+    });
+
+    const store = useBracketStore();
+    store.provider = 'startgg';
+    store.startggTournamentSlug = 'tournament/old';
+    store.startggEventId = 'ev-old';
+    store.startggPhaseId = 'ph-old';
+
+    const detailsPromise = store.fetchStartggTournamentDetails('tournament/old');
+    const standingsPromise = store.fetchStartggStandings('ev-old');
+    const seedsPromise = store.fetchStartggPhaseSeeds('ph-old');
+    const participantsPromise = store.fetchChallongeParticipants('old-challonge');
+
+    store.pinTournament({
+      provider: 'challonge',
+      slug: 'new-challonge',
+      name: 'New Challonge',
+    });
+
+    resolveDetails({ id: '1', slug: 'tournament/old', name: 'Old Startgg' });
+    resolveStandings([
+      {
+        placement: 1,
+        entrantId: 'e1',
+        entrantName: 'OldWinner',
+        wins: 3,
+        losses: 0,
+        isPlacementResolved: true,
+      },
+    ]);
+    resolveSeeds([
+      { seedId: 's1', seedNum: 1, entrantId: 'e1', entrantName: 'OldSeed', gamertag: 'OldSeed' },
+    ]);
+    resolveParticipants([
+      { id: 'p1', gamertag: 'OldPlayer', name: '', team: '', country: '', twitter: '' },
+    ]);
+
+    await Promise.all([detailsPromise, standingsPromise, seedsPromise, participantsPromise]);
+
+    expect(store.startggDetails).toBeNull();
+    expect(store.standings).toEqual([]);
+    expect(store.phaseSeeds).toEqual([]);
+    expect(store.challongeParticipants).toEqual([]);
+  });
+
+  it('cancels pending debounced set refresh when switching start.gg groups', async () => {
+    vi.useFakeTimers();
+    try {
+      const store = useBracketStore();
+      store.provider = 'startgg';
+      store.startggTournamentSlug = 'tournament/test';
+      store.startggGroupId = 'group-1';
+      store.matches = [{ ...sampleMatch, id: 'g1-set' }];
+
+      sendMessageMock.mockImplementation(
+        async (channel: string, params: Record<string, unknown>) => {
+          if (channel === 'startgg:fetchSets' && params.phaseGroupId === 'group-2') {
+            return [{ ...sampleMatch, id: 'g2-set' }];
+          }
+          if (channel === 'startgg:fetchSets' && params.phaseGroupId === 'group-1') {
+            return [{ ...sampleMatch, id: 'g1-stale' }];
+          }
+          return [];
+        },
+      );
+
+      await store.reportMatch('p1', '2-0', 'g1-set');
+      await store.switchStartggGroup('group-2');
+
+      await vi.advanceTimersByTimeAsync(600);
+
+      expect(store.startggGroupId).toBe('group-2');
+      expect(store.matches.map((m) => m.id)).toEqual(['g2-set']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('resets activeMatchSnapshot and streamQueue state and refreshes stream queue on resetMatch', async () => {
+    const store = useBracketStore();
+    store.provider = 'startgg';
+    store.startggTournamentSlug = 'tournament/test';
+    const queueOnlyMatch: BracketSet = {
+      ...sampleMatch,
+      id: 'sq-only-1',
+      player1: { id: 'p1', gamertag: 'PlayerOne' },
+      player2: { id: 'p2', gamertag: 'PlayerTwo' },
+    };
+    store.setActiveMatch(queueOnlyMatch);
+    const queueSets = [
+      {
+        stream: { id: 's1', streamName: 'Main', streamSource: 'TWITCH' },
+        sets: [
+          {
+            id: 'sq-only-1',
+            fullRoundText: 'Winners Semis',
+            identifier: 'A1',
+            state: 'in_progress' as const,
+            event: { id: 'e1', name: 'SF6' },
+            player1: queueOnlyMatch.player1,
+            player2: queueOnlyMatch.player2,
+          },
+        ],
+      },
+    ];
+    store.streamQueue = queueSets;
+
+    sendMessageMock.mockImplementation(async (channel: string) => {
+      if (channel === 'startgg:fetchStreamQueue') {
+        return [
+          {
+            ...queueSets[0]!,
+            sets: [{ ...queueSets[0]!.sets[0]!, state: 'pending' as const }],
+          },
+        ];
+      }
+      return [];
+    });
+
+    await store.reportMatch('p1', '3-1', 'sq-only-1');
+    expect(store.activeMatch?.state).toBe('completed');
+    expect(store.activeMatch?.winnerId).toBe('p1');
+
+    sendMessageMock.mockClear();
+    await store.resetMatch('sq-only-1');
+
+    expect(store.activeMatch?.state).toBe('pending');
+    expect(store.activeMatch?.winnerId).toBeUndefined();
+    expect(store.activeMatch?.player1?.score).toBeNull();
+    expect(store.activeMatch?.player2?.score).toBeNull();
+    expect(store.streamQueue[0]?.sets?.[0]?.state).toBe('pending');
+    expect(sendMessageMock).toHaveBeenCalledWith('startgg:fetchStreamQueue', {
+      slug: 'tournament/test',
+    });
+  });
+
+  it('detects dirty Challonge Manage form edits so background details refreshes do not wipe them', () => {
+    const baseline = buildChallongeEditForm({
+      id: '10',
+      slug: 'weekly-1',
+      name: 'Weekly #1',
+      state: 'pending',
+      tournamentType: 'double elimination',
+      gameName: 'SF6',
+      description: 'Original',
+      openSignup: false,
+      checkInDuration: undefined,
+      holdThirdPlaceMatch: false,
+      grandFinalsModifier: '',
+    });
+
+    expect(areChallongeEditFormsEqual(baseline, { ...baseline })).toBe(true);
+    expect(
+      areChallongeEditFormsEqual(baseline, { ...baseline, checkInDuration: '' as unknown as null }),
+    ).toBe(true);
+    expect(areChallongeEditFormsEqual(baseline, { ...baseline, name: 'Weekly #1 (Edited)' })).toBe(
+      false,
+    );
   });
 });

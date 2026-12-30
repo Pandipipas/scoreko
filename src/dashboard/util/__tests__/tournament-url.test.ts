@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseChallongeUrl, parseStartggUrl } from '../tournament-url';
+import { parseChallongeUrl, parseStartggUrl, safeExternalUrl } from '../tournament-url';
 
 describe('tournament-url parsers', () => {
   it.each([
@@ -33,5 +33,18 @@ describe('tournament-url parsers', () => {
     ['https://example.com/my_bracket', { slug: null, error: true }],
   ])('parseChallongeUrl(%s)', (input, expected) => {
     expect(parseChallongeUrl(input)).toEqual(expected);
+  });
+
+  it.each([
+    ['https://www.start.gg/tournament/evo', 'https://www.start.gg/tournament/evo'],
+    ['http://challonge.com/cup', 'http://challonge.com/cup'],
+    ['javascript:alert(1)', null],
+    ['file:///etc/passwd', null],
+    ['data:text/html,<script>alert(1)</script>', null],
+    ['not-a-url', null],
+    ['', null],
+    [null, null],
+  ])('safeExternalUrl(%s)', (input, expected) => {
+    expect(safeExternalUrl(input)).toBe(expected);
   });
 });

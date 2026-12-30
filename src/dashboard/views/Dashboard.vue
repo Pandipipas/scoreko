@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useHead } from '@unhead/vue';
-import { computed, provide } from 'vue';
+import { computed, onMounted, onUnmounted, provide } from 'vue';
+import { useDashboardUi } from '../composables/useDashboardUi';
 import { t } from '../i18n';
 import { useCharacterGame, CHARACTER_GAME_KEY } from '../composables/useCharacterGame';
 import { usePacksStore } from '../stores/packs';
@@ -13,7 +14,6 @@ import CommentaryPanel from '../components/scoreboard/CommentaryPanel.vue';
 import PlayerSidePanel from '../components/scoreboard/PlayerSidePanel.vue';
 import ScoreCenterPanel from '../components/scoreboard/ScoreCenterPanel.vue';
 import QuickMatchesPanel from '../components/tournament/QuickMatchesPanel.vue';
-import SetupChecklistBanner from '../components/common/SetupChecklistBanner.vue';
 
 defineOptions({ name: 'DashboardView' });
 
@@ -24,6 +24,25 @@ provide(CHARACTER_GAME_KEY, characterGame);
 
 const scoreboardStore = useScoreboardStore();
 const packRegistry = usePacksStore();
+const ux = useDashboardUi();
+
+let tourTimer: ReturnType<typeof setTimeout> | null = null;
+
+onMounted(() => {
+  if (!ux.hasCompletedTour('dashboard')) {
+    tourTimer = setTimeout(() => {
+      tourTimer = null;
+      ux.maybeAutoStartTour('dashboard');
+    }, 350);
+  }
+});
+
+onUnmounted(() => {
+  if (tourTimer !== null) {
+    clearTimeout(tourTimer);
+    tourTimer = null;
+  }
+});
 
 const dashboardPalette = computed(() =>
   getBannerPalette(scoreboardStore.scoreboard.game, packRegistry.registry?.packs),
@@ -38,28 +57,35 @@ const dashboardAccentStyle = computed(() => ({
 <template>
   <QPage class="app-page">
     <div class="app-page__inner dashboard-grid" :style="dashboardAccentStyle">
-      <SetupChecklistBanner />
-
-      <div class="dashboard-banner-row dashboard-stagger-1">
+      <div class="dashboard-banner-row dashboard-stagger-1" data-tour="scoreboard-banner">
         <ScoreboardBanner />
       </div>
 
       <ActiveMatchBanner />
 
       <div class="dashboard-controls-row dashboard-stagger-2">
-        <QCard class="dashboard-panel-card dashboard-panel-card--left glass-panel">
+        <QCard
+          class="dashboard-panel-card dashboard-panel-card--left glass-panel"
+          data-tour="scoreboard-players"
+        >
           <QCardSection class="dashboard-panel-content">
             <PlayerSidePanel side="left" />
           </QCardSection>
         </QCard>
 
-        <QCard class="dashboard-panel-card dashboard-panel-card--center glass-panel">
+        <QCard
+          class="dashboard-panel-card dashboard-panel-card--center glass-panel"
+          data-tour="scoreboard-center"
+        >
           <QCardSection class="dashboard-panel-content">
             <ScoreCenterPanel />
           </QCardSection>
         </QCard>
 
-        <QCard class="dashboard-panel-card dashboard-panel-card--right glass-panel">
+        <QCard
+          class="dashboard-panel-card dashboard-panel-card--right glass-panel"
+          data-tour="scoreboard-players"
+        >
           <QCardSection class="dashboard-panel-content">
             <PlayerSidePanel side="right" />
           </QCardSection>
@@ -67,19 +93,19 @@ const dashboardAccentStyle = computed(() => ({
       </div>
 
       <div class="dashboard-bottom-row dashboard-stagger-3">
-        <QCard class="dashboard-panel-card glass-panel">
+        <QCard class="dashboard-panel-card glass-panel" data-tour="scoreboard-commentary">
           <QCardSection class="dashboard-panel-content">
             <CommentaryPanel />
           </QCardSection>
         </QCard>
 
-        <QCard class="dashboard-panel-card glass-panel">
+        <QCard class="dashboard-panel-card glass-panel" data-tour="scoreboard-bracket">
           <QCardSection class="dashboard-panel-content">
             <BracketPanel />
           </QCardSection>
         </QCard>
 
-        <QCard class="dashboard-panel-card glass-panel">
+        <QCard class="dashboard-panel-card glass-panel" data-tour="scoreboard-quick-matches">
           <QCardSection class="dashboard-panel-content">
             <QuickMatchesPanel />
           </QCardSection>

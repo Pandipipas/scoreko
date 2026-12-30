@@ -12,6 +12,7 @@ use serde_json::json;
 use tracing::error;
 
 use crate::replicants::ReplicantStore;
+use crate::util::fs::{replace_file, temp_sibling_path};
 
 const KEY_LEN: usize = 32;
 const TAG_LEN: usize = 16;
@@ -138,31 +139,47 @@ fn write_key_file_0600(path: &Path, hex_key: &str) -> Result<()> {
         ensure_dir_0700(parent)?;
     }
 
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        let mut file = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(path)
-            .with_context(|| format!("Failed to open key file at {}", path.display()))?;
+    let tmp_path = temp_sibling_path(path);
+    let write_res = (|| -> Result<()> {
+        let mut opts = OpenOptions::new();
+        opts.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+
+        let mut file = opts.open(&tmp_path).with_context(|| {
+            format!(
+                "Failed to open temporary key file at {}",
+                tmp_path.display()
+            )
+        })?;
         file.write_all(hex_key.as_bytes())?;
-        file.flush()?;
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+        file.sync_all()?;
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600));
+        }
+
+        Ok(())
+    })();
+
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
     }
 
-    #[cfg(not(unix))]
-    {
-        let mut file = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(path)
-            .with_context(|| format!("Failed to open key file at {}", path.display()))?;
-        file.write_all(hex_key.as_bytes())?;
-        file.flush()?;
+    if let Err(err) = replace_file(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err).with_context(|| {
+            format!(
+                "Failed to atomically persist key file at {}",
+                path.display()
+            )
+        });
     }
 
     Ok(())
@@ -258,6 +275,44 @@ impl TokenStore {
         decrypt_with_key(&key, ciphertext)
     }
 
+    fn set_auth_state(&self, integration: &str, connected: bool) {
+        let _ = self.replicants.mutate("integration_auth_state", |state| {
+            if let Some(obj) = state.as_object_mut() {
+                obj.insert(integration.to_string(), json!(connected));
+            }
+        });
+        let status_str = if connected {
+            ApiStatus::Connected.as_str()
+        } else {
+            ApiStatus::Disconnected.as_str()
+        };
+        let _ = self.replicants.mutate("apiStatus", |status| {
+            if let Some(obj) = status.as_object_mut() {
+                obj.insert(integration.to_string(), json!(status_str));
+            }
+        });
+    }
+
+    pub fn reconcile_auth_state(&self) {
+        let stored: Vec<String> = self
+            .replicants
+            .get("integration_tokens")
+            .and_then(|val| val.as_object().cloned())
+            .map(|obj| {
+                obj.into_iter()
+                    .filter_map(|(k, v)| {
+                        let s = v.as_str()?;
+                        (!s.trim().is_empty()).then_some(k)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        for integration in stored {
+            let _ = self.get_token(&integration);
+        }
+    }
+
     pub fn set_token(&self, integration: &str, token: &str) -> Result<()> {
         if token.is_empty() {
             self.replicants.mutate("integration_tokens", |tokens| {
@@ -265,19 +320,7 @@ impl TokenStore {
                     obj.remove(integration);
                 }
             })?;
-            let _ = self.replicants.mutate("integration_auth_state", |state| {
-                if let Some(obj) = state.as_object_mut() {
-                    obj.insert(integration.to_string(), json!(false));
-                }
-            });
-            let _ = self.replicants.mutate("apiStatus", |status| {
-                if let Some(obj) = status.as_object_mut() {
-                    obj.insert(
-                        integration.to_string(),
-                        json!(ApiStatus::Disconnected.as_str()),
-                    );
-                }
-            });
+            self.set_auth_state(integration, false);
             return Ok(());
         }
 
@@ -290,19 +333,7 @@ impl TokenStore {
                 obj.insert(integration.to_string(), json!(encrypted));
             }
         })?;
-        let _ = self.replicants.mutate("integration_auth_state", |state| {
-            if let Some(obj) = state.as_object_mut() {
-                obj.insert(integration.to_string(), json!(true));
-            }
-        });
-        let _ = self.replicants.mutate("apiStatus", |status| {
-            if let Some(obj) = status.as_object_mut() {
-                obj.insert(
-                    integration.to_string(),
-                    json!(ApiStatus::Connected.as_str()),
-                );
-            }
-        });
+        self.set_auth_state(integration, true);
         Ok(())
     }
 
@@ -321,6 +352,7 @@ impl TokenStore {
             Ok(token) => Some(token),
             Err(err) => {
                 error!("Failed to decrypt token for {}: {}", integration, err);
+                self.set_auth_state(integration, false);
                 None
             }
         }
@@ -407,6 +439,65 @@ mod tests {
         );
         assert_eq!(
             replicants.get("apiStatus").unwrap(),
+            json!({ "startgg": "disconnected", "challonge": "disconnected" })
+        );
+    }
+
+    #[test]
+    fn decrypt_failure_marks_integration_disconnected_and_reconciles_on_startup() {
+        let dir = TestDir::new("token-store-decrypt-fail");
+        let replicants_dir = dir.path().join("replicants");
+        let key_path = dir.path().join(".scoreko").join("encryption-key.txt");
+
+        let replicants = Arc::new(
+            ReplicantStore::new(replicants_dir.clone(), &BundleConfig::default()).unwrap(),
+        );
+        let store = TokenStore::new(replicants.clone(), key_path.clone());
+        store.set_token("startgg", "valid-secret").unwrap();
+
+        // ensure atomic key write left no temporary sibling files behind
+        let tmp_leftovers: Vec<_> = fs::read_dir(key_path.parent().unwrap())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(tmp_leftovers.is_empty());
+
+        // corrupt stored ciphertext while auth state still shows connected
+        replicants
+            .mutate("integration_tokens", |tokens| {
+                if let Some(obj) = tokens.as_object_mut() {
+                    obj.insert("startgg".to_string(), json!("not-valid-ciphertext"));
+                }
+            })
+            .unwrap();
+
+        assert_eq!(store.get_token("startgg"), None);
+        assert_eq!(
+            replicants.get("integration_auth_state").unwrap(),
+            json!({ "startgg": false })
+        );
+        assert_eq!(
+            replicants.get("apiStatus").unwrap(),
+            json!({ "startgg": "disconnected", "challonge": "disconnected" })
+        );
+
+        // simulating restart: ReplicantStore restores connected from non-empty ciphertext,
+        // then reconcile_auth_state flips it back to disconnected when decrypt fails
+        let reloaded =
+            Arc::new(ReplicantStore::new(replicants_dir, &BundleConfig::default()).unwrap());
+        assert_eq!(
+            reloaded.get("integration_auth_state").unwrap(),
+            json!({ "startgg": true })
+        );
+        let reloaded_store = TokenStore::new(reloaded.clone(), key_path);
+        reloaded_store.reconcile_auth_state();
+        assert_eq!(
+            reloaded.get("integration_auth_state").unwrap(),
+            json!({ "startgg": false })
+        );
+        assert_eq!(
+            reloaded.get("apiStatus").unwrap(),
             json!({ "startgg": "disconnected", "challonge": "disconnected" })
         );
     }

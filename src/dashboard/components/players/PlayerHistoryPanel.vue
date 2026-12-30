@@ -8,6 +8,7 @@ import { usePlayerHistoryStore } from '../../stores/player-history';
 import { usePlayersStore } from '../../stores/players';
 import { getFlagSvgUrl } from '../../util/flags';
 import { getErrorMessage } from '../../util/api-errors';
+import { safeExternalUrl } from '../../util/tournament-url';
 
 defineOptions({ name: 'PlayerHistoryPanel' });
 
@@ -278,8 +279,9 @@ const winRateColorClass = computed(() => {
 });
 
 const openExternalUrl = (url: string | null | undefined) => {
-  if (!url) return;
-  window.open(url, '_blank', 'noopener,noreferrer');
+  const safe = safeExternalUrl(url);
+  if (!safe) return;
+  window.open(safe, '_blank', 'noopener,noreferrer');
 };
 </script>
 
@@ -548,6 +550,7 @@ const openExternalUrl = (url: string | null | undefined) => {
                 dense
                 outlined
                 clearable
+                clear-value=""
                 class="col desk-field desk-field--compact filter-input"
                 :placeholder="t('playerHistoryFilterTournaments')"
               >
@@ -664,7 +667,7 @@ const openExternalUrl = (url: string | null | undefined) => {
                 </div>
 
                 <QBtn
-                  v-if="item.tournamentUrl"
+                  v-if="safeExternalUrl(item.tournamentUrl)"
                   flat
                   round
                   dense
@@ -804,6 +807,7 @@ const openExternalUrl = (url: string | null | undefined) => {
                 dense
                 outlined
                 clearable
+                clear-value=""
                 class="desk-field desk-field--compact filter-input q-mb-sm"
                 :placeholder="t('playerHistoryFilterSets')"
               >

@@ -1,266 +1,92 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { playersReplicant, scoreboardReplicant } from '@/bridge/replicants';
-import { fitText, isSamplePreviewMode } from '@/graphics/shared/fit-text';
-import { resolveCountryCode } from '@/shared/countries';
-import { SAMPLE_SCOREBOARD_OVERRIDE } from '@/shared/graphics';
-import type { Schemas } from '@/types';
+import { computed, ref } from 'vue';
+import { useFitText, useScoreboardOverlay } from '@/graphics/shared';
 
 import side1WinnersUrl from './img/side1-winners.svg?url';
 import side1LosersUrl from './img/side1-losers.svg?url';
 import side2WinnersUrl from './img/side2-winners.svg?url';
 import side2LosersUrl from './img/side2-losers.svg?url';
 
-const defaultScoreboard: Schemas.Scoreboard = {
-  leftPlayerId: '',
-  rightPlayerId: '',
-  leftNameOverride: '',
-  rightNameOverride: '',
-  leftTeamOverride: '',
-  rightTeamOverride: '',
-  leftCountryOverride: '',
-  rightCountryOverride: '',
-  leftCharacter: '',
-  rightCharacter: '',
-  leftScore: 0,
-  rightScore: 0,
-  round: '',
-  game: '',
-  leftBracketStatus: '',
-  rightBracketStatus: '',
-};
+const {
+  scoreboard,
+  leftName,
+  rightName,
+  leftTeam,
+  rightTeam,
+  leftFlagUrl,
+  rightFlagUrl,
+  leftScore,
+  rightScore,
+  leftBracketStatus,
+  rightBracketStatus,
+  leftScoreChange,
+  rightScoreChange,
+  roundText,
+} = useScoreboardOverlay();
 
-const samplePreview = isSamplePreviewMode();
-
-const players = computed<Schemas.Players>(() => playersReplicant?.data ?? {});
-const scoreboard = computed<Schemas.Scoreboard>(() => {
-  const base = scoreboardReplicant?.data ?? defaultScoreboard;
-  return samplePreview ? { ...base, ...SAMPLE_SCOREBOARD_OVERRIDE } : base;
-});
-
-const leftName = computed(() => {
-  if (scoreboard.value.leftNameOverride) {
-    return scoreboard.value.leftNameOverride;
-  }
-  const player = players.value[scoreboard.value.leftPlayerId];
-  return player?.gamertag || 'Player 1';
-});
-
-const rightName = computed(() => {
-  if (scoreboard.value.rightNameOverride) {
-    return scoreboard.value.rightNameOverride;
-  }
-  const player = players.value[scoreboard.value.rightPlayerId];
-  return player?.gamertag || 'Player 2';
-});
-
-const leftTeam = computed(() => scoreboard.value.leftTeamOverride || '');
-
-const rightTeam = computed(() => scoreboard.value.rightTeamOverride || '');
-
-const flagModules = import.meta.glob('/node_modules/flag-icons/flags/4x3/*.svg', {
-  import: 'default',
-  query: '?url',
-}) as Record<string, () => Promise<string>>;
-
-const flagUrlCache: Record<string, string> = {};
-
-const leftFlagUrl = ref('');
-const rightFlagUrl = ref('');
-
-const loadFlagUrl = async (country: string | undefined) => {
-  const code = resolveCountryCode(country)?.toLowerCase();
-  if (!code) {
-    return '';
-  }
-
-  const cached = flagUrlCache[code];
-  if (cached) {
-    return cached;
-  }
-
-  const moduleLoader = flagModules[`/node_modules/flag-icons/flags/4x3/${code}.svg`];
-  if (!moduleLoader) {
-    return '';
-  }
-
-  const url = await moduleLoader();
-  flagUrlCache[code] = url;
-  return url;
-};
-
-watch(
-  () => scoreboard.value.leftCountryOverride,
-  async (country, _prev, onCleanup) => {
-    let cancelled = false;
-    onCleanup(() => {
-      cancelled = true;
-    });
-    const url = await loadFlagUrl(country);
-    if (!cancelled) {
-      leftFlagUrl.value = url;
-    }
-  },
-  { immediate: true },
+const leftScorePulseClass = computed(() =>
+  leftScoreChange.value ? `score-${leftScoreChange.value}` : '',
 );
-
-watch(
-  () => scoreboard.value.rightCountryOverride,
-  async (country, _prev, onCleanup) => {
-    let cancelled = false;
-    onCleanup(() => {
-      cancelled = true;
-    });
-    const url = await loadFlagUrl(country);
-    if (!cancelled) {
-      rightFlagUrl.value = url;
-    }
-  },
-  { immediate: true },
+const rightScorePulseClass = computed(() =>
+  rightScoreChange.value ? `score-${rightScoreChange.value}` : '',
 );
-
-const roundText = computed(() => scoreboard.value.round || 'Round');
-
-const leftScoreAnimClass = ref('');
-const rightScoreAnimClass = ref('');
-let leftScoreTimer: ReturnType<typeof setTimeout> | undefined;
-let rightScoreTimer: ReturnType<typeof setTimeout> | undefined;
-
-const triggerScoreAnimation = (side: 'left' | 'right', direction: 'up' | 'down') => {
-  const className = direction === 'up' ? 'score-up' : 'score-down';
-  if (side === 'left') {
-    leftScoreAnimClass.value = '';
-    if (leftScoreTimer) {
-      clearTimeout(leftScoreTimer);
-    }
-    void nextTick(() => {
-      leftScoreAnimClass.value = className;
-      leftScoreTimer = setTimeout(() => {
-        leftScoreAnimClass.value = '';
-      }, 420);
-    });
-    return;
-  }
-
-  rightScoreAnimClass.value = '';
-  if (rightScoreTimer) {
-    clearTimeout(rightScoreTimer);
-  }
-  void nextTick(() => {
-    rightScoreAnimClass.value = className;
-    rightScoreTimer = setTimeout(() => {
-      rightScoreAnimClass.value = '';
-    }, 420);
-  });
-};
 
 const leftSidePanelPath = computed(() =>
-  scoreboard.value.leftBracketStatus === 'W' ? side1WinnersUrl : side1LosersUrl,
+  leftBracketStatus.value === 'W' ? side1WinnersUrl : side1LosersUrl,
 );
 const rightSidePanelPath = computed(() =>
-  scoreboard.value.rightBracketStatus === 'W' ? side2WinnersUrl : side2LosersUrl,
+  rightBracketStatus.value === 'W' ? side2WinnersUrl : side2LosersUrl,
 );
 
-watch(
-  () => scoreboard.value.leftScore,
-  (nextScore, previousScore) => {
-    if (previousScore === undefined || nextScore === previousScore) {
-      return;
-    }
-    triggerScoreAnimation('left', nextScore > previousScore ? 'up' : 'down');
+const roundWrapperRef = ref<HTMLElement | null>(null);
+const roundTextRef = ref<HTMLElement | null>(null);
+const leftNameWrapperRef = ref<HTMLElement | null>(null);
+const leftNameTextRef = ref<HTMLElement | null>(null);
+const rightNameWrapperRef = ref<HTMLElement | null>(null);
+const rightNameTextRef = ref<HTMLElement | null>(null);
+const leftScoreWrapperRef = ref<HTMLElement | null>(null);
+const leftScoreTextRef = ref<HTMLElement | null>(null);
+const rightScoreWrapperRef = ref<HTMLElement | null>(null);
+const rightScoreTextRef = ref<HTMLElement | null>(null);
+
+const { fit } = useFitText({
+  round: {
+    container: roundWrapperRef,
+    text: roundTextRef,
+    maxSize: 35,
+    watchSources: [roundText],
   },
-);
-
-watch(
-  () => scoreboard.value.rightScore,
-  (nextScore, previousScore) => {
-    if (previousScore === undefined || nextScore === previousScore) {
-      return;
-    }
-    triggerScoreAnimation('right', nextScore > previousScore ? 'up' : 'down');
+  leftName: {
+    container: leftNameWrapperRef,
+    text: leftNameTextRef,
+    maxSize: 45,
+    watchSources: [leftTeam, leftName],
   },
-);
-
-const progressTextWrapperRef = ref<HTMLElement | null>(null);
-const progressTextRef = ref<HTMLElement | null>(null);
-const p1NameTextWrapperRef = ref<HTMLElement | null>(null);
-const p1NameTextRef = ref<HTMLElement | null>(null);
-const p2NameTextWrapperRef = ref<HTMLElement | null>(null);
-const p2NameTextRef = ref<HTMLElement | null>(null);
-const p1ScoreWrapperRef = ref<HTMLElement | null>(null);
-const p1ScoreTextRef = ref<HTMLElement | null>(null);
-const p2ScoreWrapperRef = ref<HTMLElement | null>(null);
-const p2ScoreTextRef = ref<HTMLElement | null>(null);
-
-const fitProgressText = () => {
-  fitText(progressTextWrapperRef.value, progressTextRef.value, 35);
-};
-
-const fitLeftName = () => {
-  fitText(p1NameTextWrapperRef.value, p1NameTextRef.value, 45);
-};
-
-const fitRightName = () => {
-  fitText(p2NameTextWrapperRef.value, p2NameTextRef.value, 45);
-};
-
-const fitLeftScore = () => {
-  fitText(p1ScoreWrapperRef.value, p1ScoreTextRef.value, 55);
-};
-
-const fitRightScore = () => {
-  fitText(p2ScoreWrapperRef.value, p2ScoreTextRef.value, 55);
-};
-
-const refitText = () => {
-  fitProgressText();
-  fitLeftName();
-  fitRightName();
-  fitLeftScore();
-  fitRightScore();
-};
-
-const scheduleRefit = (fn: () => void = refitText) => {
-  void nextTick(() => {
-    fn();
-  });
-};
-
-let isUnmounted = false;
-
-onMounted(() => {
-  window.addEventListener('resize', refitText);
-  scheduleRefit();
-  // re-measure once bundled web fonts finish loading in OBS Browser Source
-  void document.fonts?.ready.then(() => {
-    if (!isUnmounted) {
-      refitText();
-    }
-  });
+  rightName: {
+    container: rightNameWrapperRef,
+    text: rightNameTextRef,
+    maxSize: 45,
+    watchSources: [rightTeam, rightName],
+  },
+  leftScore: {
+    container: leftScoreWrapperRef,
+    text: leftScoreTextRef,
+    maxSize: 55,
+    watchSources: [leftScore],
+  },
+  rightScore: {
+    container: rightScoreWrapperRef,
+    text: rightScoreTextRef,
+    maxSize: 55,
+    watchSources: [rightScore],
+  },
 });
 
-onBeforeUnmount(() => {
-  isUnmounted = true;
-  window.removeEventListener('resize', refitText);
-  if (leftScoreTimer) {
-    clearTimeout(leftScoreTimer);
-  }
-  if (rightScoreTimer) {
-    clearTimeout(rightScoreTimer);
-  }
-});
-
-watch(roundText, () => scheduleRefit(fitProgressText));
-watch([leftTeam, leftName], () => scheduleRefit(fitLeftName));
-watch([rightTeam, rightName], () => scheduleRefit(fitRightName));
-watch(
-  () => scoreboard.value.leftScore,
-  () => scheduleRefit(fitLeftScore),
-);
-watch(
-  () => scoreboard.value.rightScore,
-  () => scheduleRefit(fitRightScore),
-);
+const fitRound = () => fit('round');
+const fitLeftName = () => fit('leftName');
+const fitRightName = () => fit('rightName');
+const fitLeftScore = () => fit('leftScore');
+const fitRightScore = () => fit('rightScore');
 </script>
 
 <template>
@@ -272,14 +98,9 @@ watch(
     <div id="main-panel-wrapper">
       <img id="main-panel" src="./img/main.svg" alt="" />
 
-      <div id="progress-text-wrapper" ref="progressTextWrapperRef">
-        <div id="progress-text" ref="progressTextRef">
-          <Transition
-            name="text-fade"
-            mode="out-in"
-            @enter="fitProgressText"
-            @after-enter="fitProgressText"
-          >
+      <div id="progress-text-wrapper" ref="roundWrapperRef">
+        <div id="progress-text" ref="roundTextRef">
+          <Transition name="text-fade" mode="out-in" @enter="fitRound" @after-enter="fitRound">
             <span :key="roundText">{{ roundText }}</span>
           </Transition>
         </div>
@@ -307,8 +128,8 @@ watch(
         </div>
       </Transition>
 
-      <div id="p1-games-text-wrapper" ref="p1ScoreWrapperRef" class="games-text-wrapper">
-        <div ref="p1ScoreTextRef" class="games-text" :class="leftScoreAnimClass">
+      <div id="p1-games-text-wrapper" ref="leftScoreWrapperRef" class="games-text-wrapper">
+        <div ref="leftScoreTextRef" class="games-text" :class="leftScorePulseClass">
           <Transition
             name="score-flip"
             mode="out-in"
@@ -320,8 +141,8 @@ watch(
         </div>
       </div>
 
-      <div id="p2-games-text-wrapper" ref="p2ScoreWrapperRef" class="games-text-wrapper">
-        <div ref="p2ScoreTextRef" class="games-text" :class="rightScoreAnimClass">
+      <div id="p2-games-text-wrapper" ref="rightScoreWrapperRef" class="games-text-wrapper">
+        <div ref="rightScoreTextRef" class="games-text" :class="rightScorePulseClass">
           <Transition
             name="score-flip"
             mode="out-in"
@@ -336,8 +157,8 @@ watch(
       <div id="p1-name-wrapper" class="name-wrapper">
         <img src="./img/name1.svg" alt="" />
 
-        <div id="p1-name-text-wrapper" ref="p1NameTextWrapperRef" class="name-text-wrapper">
-          <div ref="p1NameTextRef">
+        <div id="p1-name-text-wrapper" ref="leftNameWrapperRef" class="name-text-wrapper">
+          <div ref="leftNameTextRef">
             <Transition
               name="text-fade"
               mode="out-in"
@@ -373,8 +194,8 @@ watch(
       <div id="p2-name-wrapper" class="name-wrapper">
         <img src="./img/name2.svg" alt="" />
 
-        <div id="p2-name-text-wrapper" ref="p2NameTextWrapperRef" class="name-text-wrapper">
-          <div ref="p2NameTextRef">
+        <div id="p2-name-text-wrapper" ref="rightNameWrapperRef" class="name-text-wrapper">
+          <div ref="rightNameTextRef">
             <Transition
               name="text-fade"
               mode="out-in"
@@ -415,7 +236,7 @@ watch(
 @import '../../../shared/fonts/gilroy.css';
 @import '../../../shared/fonts/rounded-mplus.css';
 
-:global(:root) {
+#scoreboard {
   --font-mono: 'JetBrains Mono', 'Fira Code', 'Gilroy', monospace;
 
   --main-panel-height: 60px;
@@ -454,18 +275,16 @@ watch(
   --progress-text-offset-y: calc(
     var(--main-panel-height) * 0.35 - (var(--progress-text-height) * 0.5)
   );
-}
 
-img {
-  height: 100%;
-}
-
-#scoreboard {
   position: fixed;
   top: 0;
   left: 50%;
   transform: translateX(-50%);
   pointer-events: none;
+}
+
+img {
+  height: 100%;
 }
 
 #back-panel-wrapper {

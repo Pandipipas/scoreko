@@ -1,6 +1,6 @@
 [package]
 name = "scoreko"
-version = "0.8.0"
+version = "0.9.0"
 description = "Scoreko desktop control panel and local overlay server"
 authors = ["Pandipipas"]
 license = "GPL-3.0-only"
@@ -36,6 +36,7 @@ hyper-util = { version = "0.1", features = ["client-legacy", "http1", "http2", "
 parking_lot = "0.12"
 percent-encoding = "2.3"
 ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tauri = { version = "2", features = [] }
@@ -43,12 +44,13 @@ tauri-plugin-global-shortcut = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"
 tokio = { version = "1.0", features = ["full"] }
-tower-http = { version = "0.6", features = ["cors", "fs", "trace"] }
+tower-http = { version = "0.6", features = ["cors", "fs"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 url = "2.5"
 
 [dev-dependencies]
+tokio-tungstenite = "0.29"
 tower = { version = "0.5", features = ["util"] }
 
 [target.'cfg(windows)'.dependencies]

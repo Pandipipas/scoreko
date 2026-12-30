@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // @vitest-environment happy-dom
 import { createPinia, setActivePinia } from 'pinia';
 import { appBridge } from '@/bridge/client';
+import { LS_KEYS } from '@/shared/constants';
 import {
   defaultShortcuts,
   eventToShortcut,
@@ -95,6 +96,77 @@ describe('useShortcutSettingsStore', () => {
 
       await reloaded.resetShortcuts();
       expect(reloaded.shortcuts).toEqual(defaultShortcuts);
+    } finally {
+      sendMessage.mockRestore();
+    }
+  });
+
+  it('migrates unversioned Alt+R resetScores to Alt+0 while preserving v2 explicit Alt+R', () => {
+    localStorage.setItem(
+      LS_KEYS.GLOBAL_SHORTCUT_SETTINGS,
+      JSON.stringify({
+        enabled: true,
+        bindings: { ...defaultShortcuts, resetScores: 'Alt+R' },
+      }),
+    );
+
+    const migrated = useShortcutSettingsStore();
+    expect(migrated.shortcuts.resetScores).toBe('Alt+0');
+    const saved = JSON.parse(localStorage.getItem(LS_KEYS.GLOBAL_SHORTCUT_SETTINGS) ?? '{}');
+    expect(saved.version).toBe(2);
+    expect(saved.bindings.resetScores).toBe('Alt+0');
+
+    setActivePinia(createPinia());
+    localStorage.setItem(
+      LS_KEYS.GLOBAL_SHORTCUT_SETTINGS,
+      JSON.stringify({
+        version: 2,
+        enabled: true,
+        bindings: { ...defaultShortcuts, resetScores: 'Alt+R' },
+      }),
+    );
+
+    const explicitV2 = useShortcutSettingsStore();
+    expect(explicitV2.shortcuts.resetScores).toBe('Alt+R');
+  });
+
+  it('serializes rapid shortcut sync calls in FIFO order', async () => {
+    const sentBindings: string[] = [];
+    let releaseFirst!: () => void;
+    const firstBlocked = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+
+    const sendMessage = vi
+      .spyOn(appBridge, 'sendMessage')
+      .mockImplementation(async (_name, data) => {
+        const payload = data as { bindings: { leftIncrement: string } };
+        sentBindings.push(payload.bindings.leftIncrement);
+        if (sentBindings.length === 1) {
+          await firstBlocked;
+        }
+        return {
+          supported: true,
+          enabled: true,
+          paused: false,
+          registered: [payload.bindings.leftIncrement ? 'leftIncrement' : ''],
+          errors: {},
+        };
+      });
+
+    try {
+      const store = useShortcutSettingsStore();
+      const p1 = store.setShortcut('leftIncrement', 'F7');
+      const p2 = store.setShortcut('leftIncrement', 'F8');
+
+      await Promise.resolve();
+      expect(sentBindings).toEqual(['F7']);
+
+      releaseFirst();
+      await Promise.all([p1, p2]);
+
+      expect(sentBindings).toEqual(['F7', 'F8']);
+      expect(store.shortcuts.leftIncrement).toBe('F8');
     } finally {
       sendMessage.mockRestore();
     }

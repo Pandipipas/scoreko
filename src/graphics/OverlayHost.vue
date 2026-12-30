@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { useHead } from '@unhead/vue';
 import { onErrorCaptured, ref, shallowRef, watch, type Component } from 'vue';
-import { graphicsSettingsReplicant } from '@/bridge/replicants';
+import { useReplicant } from '@/bridge/client';
 import { APP_BRAND } from '@/shared/brand';
+import type { Schemas } from '@/types';
 
 defineOptions({ name: 'OverlayHost' });
 
@@ -15,9 +16,19 @@ interface Props {
 }
 
 const props = defineProps<Props>();
+const graphicsSettingsReplicant = useReplicant<Schemas.GraphicsSettings>('graphicsSettings', {
+  readOnly: true,
+});
 
 useHead({ title: `${props.title} | ${APP_BRAND.name}` });
 
+const getSkinQueryOverride = (): string | null => {
+  if (typeof window === 'undefined') return null;
+  const param = new URLSearchParams(window.location.search).get('skin')?.trim();
+  return param || null;
+};
+
+const skinQueryOverride = getSkinQueryOverride();
 const skinLoadError = ref<string | null>(null);
 const currentSkinComponent = shallowRef<Component | undefined>(props.skins[props.defaultSkin]);
 
@@ -31,8 +42,12 @@ watch(
   () => graphicsSettingsReplicant?.data?.[props.skinSettingKey],
   (skin) => {
     skinLoadError.value = null;
+    const requestedSkin =
+      skinQueryOverride && props.skins[skinQueryOverride] ? skinQueryOverride : skin;
     currentSkinComponent.value =
-      skin && props.skins[skin] ? props.skins[skin] : props.skins[props.defaultSkin];
+      requestedSkin && props.skins[requestedSkin]
+        ? props.skins[requestedSkin]
+        : props.skins[props.defaultSkin];
   },
   { immediate: true },
 );

@@ -90,6 +90,7 @@ const getPackDisplaySize = (pack: PackRegistryEntry) => {
             class="desk-field desk-field--compact"
             :placeholder="t('packsSearchPlaceholder')"
             clearable
+            clear-value=""
           >
             <template #prepend>
               <QIcon name="search" size="15px" />

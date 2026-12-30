@@ -126,7 +126,11 @@ const fetchReleases = async (force = false) => {
   releasesAbortController?.abort();
   const controller = new AbortController();
   releasesAbortController = controller;
-  const timeoutId = setTimeout(() => controller.abort(), 10_000);
+  let timedOut = false;
+  const timeoutId = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, 10_000);
 
   isChangelogLoading.value = true;
   changelogError.value = null;
@@ -169,7 +173,7 @@ const fetchReleases = async (force = false) => {
     releasesCache.fetchedAt = Date.now();
     changelogReleases.value = rendered;
   } catch (err) {
-    if (controller.signal.aborted) return;
+    if ((controller.signal.aborted && !timedOut) || releasesAbortController !== controller) return;
     console.error('[AboutDialog] Failed to fetch GitHub releases:', err);
     changelogError.value = t('aboutChangelogError');
   } finally {
@@ -191,7 +195,11 @@ const fetchContributors = async (force = false) => {
   contributorsAbortController?.abort();
   const controller = new AbortController();
   contributorsAbortController = controller;
-  const timeoutId = setTimeout(() => controller.abort(), 10_000);
+  let timedOut = false;
+  const timeoutId = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, 10_000);
 
   isContributorsLoading.value = true;
   contributorsError.value = null;
@@ -217,7 +225,9 @@ const fetchContributors = async (force = false) => {
     contributorsCache.fetchedAt = Date.now();
     contributors.value = parsed;
   } catch (err) {
-    if (controller.signal.aborted) return;
+    if ((controller.signal.aborted && !timedOut) || contributorsAbortController !== controller) {
+      return;
+    }
     console.error('[AboutDialog] Failed to load contributors:', err);
     contributorsError.value = t('aboutContributorsError');
   } finally {
@@ -244,7 +254,9 @@ watch(
 
 onBeforeUnmount(() => {
   releasesAbortController?.abort();
+  releasesAbortController = null;
   contributorsAbortController?.abort();
+  contributorsAbortController = null;
   if (versionCopyTimer) {
     clearTimeout(versionCopyTimer);
     versionCopyTimer = null;

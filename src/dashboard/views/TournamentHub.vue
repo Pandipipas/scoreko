@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useHead } from '@unhead/vue';
-import { ref, computed, watch } from 'vue';
+import { ref, computed, nextTick, onUnmounted, watch } from 'vue';
 import challongeIcoUrl from '../assets/challonge.ico';
 import startggSvgUrl from '../assets/startgg.svg';
 import BracketMatchCard from '../components/tournament/BracketMatchCard.vue';
@@ -32,6 +32,8 @@ import {
 } from '../util/player-availability';
 import { matchesQuickSearch, matchesStationFilter } from '../util/quick-matches';
 import { MATCH_FORMAT_PRESETS } from '../util/match-format';
+import { TOUR_DEMO_TOURNAMENT_MATCHES, TOUR_DEMO_TOURNAMENT_NAME } from '../util/tour-demo-data';
+import { safeExternalUrl } from '../util/tournament-url';
 import { t } from '../i18n';
 import type { BracketSet, TournamentStateAction } from '@/types';
 
@@ -45,33 +47,9 @@ const ux = useDashboardUi();
 const { confirmAction } = useConfirmDialog();
 const { notifySuccess, notifyError, notifyInfo } = useNotify();
 
+const safePinnedTournamentUrl = computed(() => safeExternalUrl(bracketStore.pinnedTournamentUrl));
+
 const { startgg, challonge } = useProviderIntegrations(playersStore);
-
-watch(
-  () => startgg.selectedTournamentSlug,
-  (slug) => {
-    if (
-      slug &&
-      bracketStore.provider === 'startgg' &&
-      bracketStore.startggTournamentSlug !== slug
-    ) {
-      bracketStore.fetchStartggEvents(slug);
-    }
-  },
-);
-
-watch(
-  () => challonge.selectedTournamentSlug,
-  (slug) => {
-    if (
-      slug &&
-      bracketStore.provider === 'challonge' &&
-      bracketStore.challongeTournamentSlug !== slug
-    ) {
-      bracketStore.fetchChallongeMatches(slug);
-    }
-  },
-);
 
 watch(
   () => bracketStore.startggTournamentSlug,
@@ -102,9 +80,19 @@ const searchQuery = ref('');
 const viewMode = ref<'grid' | 'bracket'>('grid');
 const activeHubTab = ref<HubTab>('matches');
 
+const hasRealPinnedTournament = computed(() => bracketStore.attached.provider !== null);
+const isTourDemo = computed(
+  () =>
+    ux.activeTourId.value === 'tournament' &&
+    (!hasRealPinnedTournament.value || bracketStore.matches.length === 0),
+);
+const sourceMatches = computed<readonly BracketSet[]>(() =>
+  isTourDemo.value ? TOUR_DEMO_TOURNAMENT_MATCHES : bracketStore.matches,
+);
+
 const busyPlayerIndex = computed(() =>
   buildBusyPlayerIndex(
-    bracketStore.matches,
+    sourceMatches.value as BracketSet[],
     bracketStore.activeMatchId,
     bracketStore.stationAssignments,
   ),
@@ -112,7 +100,7 @@ const busyPlayerIndex = computed(() =>
 
 const availabilityByMatchId = computed(() => {
   const map = new Map<string, MatchAvailabilityResult>();
-  for (const match of bracketStore.matches) {
+  for (const match of sourceMatches.value) {
     map.set(match.id, getMatchAvailability(match, busyPlayerIndex.value));
   }
   return map;
@@ -160,7 +148,7 @@ watch(activeHubTab, (newTab) => {
 });
 
 const filteredMatches = computed(() => {
-  let matches = bracketStore.matches;
+  let matches = [...sourceMatches.value];
   if (showOnlyPlayable.value) {
     matches = matches.filter((m: BracketSet) => {
       const isPlayable = Boolean(m.player1?.id && m.player2?.id);
@@ -206,31 +194,36 @@ const hasActiveBracketFilter = computed(
   () => showOnlyPlayable.value || showOnlyReady.value || hideCompleted.value,
 );
 
-const bracketHighlightedIds = computed(() => {
-  if (!isSearchActive.value) return new Set<string>();
-  const ids = new Set<string>();
-  for (const match of bracketStore.matches) {
-    if (isMatchHighlighted(match)) ids.add(match.id);
+const bracketFilterState = computed(() => {
+  const highlightedIds = new Set<string>();
+  const dimmedIds = new Set<string>();
+  if (activeHubTab.value !== 'matches' || viewMode.value !== 'bracket') {
+    return { highlightedIds, dimmedIds };
   }
-  return ids;
-});
+  const searchActive = isSearchActive.value;
+  const filterActive = hasActiveBracketFilter.value;
+  if (!searchActive && !filterActive) {
+    return { highlightedIds, dimmedIds };
+  }
 
-const bracketDimmedIds = computed(() => {
-  if (!isSearchActive.value && !hasActiveBracketFilter.value) return new Set<string>();
-  const visibleIds = new Set(filteredMatches.value.map((m) => m.id));
-  const ids = new Set<string>();
-  for (const match of bracketStore.matches) {
-    const passesFilter = !hasActiveBracketFilter.value || visibleIds.has(match.id);
-    const passesSearch = !isSearchActive.value || isMatchHighlighted(match);
-    if (!passesFilter || !passesSearch) {
-      ids.add(match.id);
+  const visibleIds = filterActive ? new Set(filteredMatches.value.map((m) => m.id)) : null;
+  for (const match of sourceMatches.value) {
+    const matchesSearch = searchActive ? isMatchHighlighted(match) : true;
+    if (searchActive && matchesSearch) {
+      highlightedIds.add(match.id);
+    }
+    const passesFilter = !visibleIds || visibleIds.has(match.id);
+    if (!passesFilter || !matchesSearch) {
+      dimmedIds.add(match.id);
     }
   }
-  return ids;
+  return { highlightedIds, dimmedIds };
 });
 
-const hasPinnedTournament = computed(() => bracketStore.attached.provider !== null);
-const isStartgg = computed(() => bracketStore.provider === 'startgg');
+const hasPinnedTournament = computed(() => hasRealPinnedTournament.value || isTourDemo.value);
+const isStartgg = computed(
+  () => bracketStore.provider === 'startgg' || (isTourDemo.value && !hasRealPinnedTournament.value),
+);
 const isChallonge = computed(() => bracketStore.provider === 'challonge');
 
 const hasAnyApiAccount = computed(() => startgg.hasTokenConfigured || challonge.hasTokenConfigured);
@@ -245,12 +238,12 @@ const matchStats = computed(() => {
   let live = 0;
   let ready = 0;
   let completed = 0;
-  for (const m of bracketStore.matches) {
+  for (const m of sourceMatches.value) {
     if (m.state === 'completed') completed += 1;
     else if (m.state === 'in_progress' || m.state === 'called') live += 1;
     else if (availabilityByMatchId.value.get(m.id)?.status === 'ready') ready += 1;
   }
-  return { live, ready, completed, total: bracketStore.matches.length };
+  return { live, ready, completed, total: sourceMatches.value.length };
 });
 
 const challongeStateChip = computed<{ label: string; cls: string } | null>(() => {
@@ -332,10 +325,11 @@ const canInlineRefresh = computed(
   () =>
     (bracketStore.provider === 'startgg' && Boolean(bracketStore.startggGroupId)) ||
     (bracketStore.provider === 'challonge' &&
-      Boolean(challonge.selectedTournamentSlug || bracketStore.attached.tournamentSlug)),
+      Boolean(bracketStore.challongeTournamentSlug || bracketStore.attached.tournamentSlug)),
 );
 
 const pinnedTournamentName = computed(() => {
+  if (isTourDemo.value && !hasRealPinnedTournament.value) return TOUR_DEMO_TOURNAMENT_NAME;
   if (bracketStore.pinnedTournamentName) return bracketStore.pinnedTournamentName;
   const slug = bracketStore.attached.tournamentSlug;
   if (!slug) return '';
@@ -423,6 +417,34 @@ const handleQuickSwitch = async (entry: SavedTournamentEntry) => {
     void handleSyncProfiles(true);
   }
 };
+
+let tourTimer: ReturnType<typeof setTimeout> | null = null;
+
+watch(
+  () =>
+    hasRealPinnedTournament.value && activeHubTab.value === 'matches' && !isSetupDialogOpen.value,
+  (ready) => {
+    if (tourTimer !== null) {
+      clearTimeout(tourTimer);
+      tourTimer = null;
+    }
+    if (!ready || ux.hasCompletedTour('tournament')) return;
+    void nextTick(() => {
+      tourTimer = setTimeout(() => {
+        tourTimer = null;
+        ux.maybeAutoStartTour('tournament');
+      }, 380);
+    });
+  },
+  { immediate: true },
+);
+
+onUnmounted(() => {
+  if (tourTimer !== null) {
+    clearTimeout(tourTimer);
+    tourTimer = null;
+  }
+});
 </script>
 
 <template>
@@ -474,9 +496,9 @@ const handleQuickSwitch = async (entry: SavedTournamentEntry) => {
                 </span>
 
                 <QBtn
-                  v-if="hasPinnedTournament && bracketStore.pinnedTournamentUrl"
+                  v-if="hasPinnedTournament && safePinnedTournamentUrl"
                   tag="a"
-                  :href="bracketStore.pinnedTournamentUrl"
+                  :href="safePinnedTournamentUrl"
                   target="_blank"
                   rel="noopener noreferrer"
                   flat
@@ -493,7 +515,11 @@ const handleQuickSwitch = async (entry: SavedTournamentEntry) => {
                 </QBtn>
               </div>
 
-              <div v-if="hasPinnedTournament" class="row items-center q-gutter-x-xs wrap">
+              <div
+                v-if="hasPinnedTournament"
+                class="row items-center q-gutter-x-xs wrap"
+                data-tour="tournament-header-actions"
+              >
                 <QBtn
                   v-if="bracketStore.savedTournaments.length > 0"
                   outline
@@ -599,7 +625,12 @@ const handleQuickSwitch = async (entry: SavedTournamentEntry) => {
               </div>
             </div>
 
-            <div v-if="hasPinnedTournament" class="hub-nav-segmented" role="tablist">
+            <div
+              v-if="hasPinnedTournament"
+              class="hub-nav-segmented"
+              role="tablist"
+              data-tour="tournament-tabs"
+            >
               <button
                 type="button"
                 role="tab"
@@ -796,7 +827,10 @@ const handleQuickSwitch = async (entry: SavedTournamentEntry) => {
             <TournamentManageTab v-else-if="activeHubTab === 'manage' && isChallonge" />
 
             <template v-else>
-              <div class="quick-context-bar row items-center justify-between q-mb-md wrap">
+              <div
+                class="quick-context-bar row items-center justify-between q-mb-md wrap"
+                data-tour="tournament-context"
+              >
                 <div v-if="isStartgg" class="quick-context-group row items-center wrap">
                   <QSelect
                     v-if="bracketStore.events.length > 0"
@@ -983,14 +1017,15 @@ const handleQuickSwitch = async (entry: SavedTournamentEntry) => {
                 </div>
               </div>
 
-              <div class="hub-filters-row q-mb-md">
+              <div class="hub-filters-row q-mb-md" data-tour="tournament-filters">
                 <div class="hub-filters-row__inputs">
                   <QInput
-                    v-if="bracketStore.matches.length > 0"
+                    v-if="sourceMatches.length > 0"
                     v-model="searchQuery"
                     dense
                     outlined
                     clearable
+                    clear-value=""
                     debounce="120"
                     color="primary"
                     :placeholder="t('quickMatchesSearchPlaceholder')"
@@ -1083,12 +1118,15 @@ const handleQuickSwitch = async (entry: SavedTournamentEntry) => {
                 </div>
               </div>
 
-              <div v-if="bracketStore.loading" class="row justify-center q-pa-xl">
+              <div
+                v-if="bracketStore.loading && sourceMatches.length === 0"
+                class="row justify-center q-pa-xl"
+              >
                 <QSpinner color="primary" size="3em" />
               </div>
 
               <div
-                v-else-if="!bracketStore.matches.length"
+                v-else-if="!sourceMatches.length"
                 class="column items-center justify-center text-grey-5 q-py-xl text-center"
               >
                 <QIcon name="sports_esports" size="44px" color="grey-7" class="q-mb-sm" />
@@ -1109,7 +1147,7 @@ const handleQuickSwitch = async (entry: SavedTournamentEntry) => {
 
               <div v-else-if="viewMode === 'grid'" class="match-grid-container q-mt-sm">
                 <div
-                  v-if="bracketStore.matches.length > 0 && gridMatches.length === 0"
+                  v-if="sourceMatches.length > 0 && gridMatches.length === 0"
                   class="text-grey-6 q-pa-md text-center full-width"
                 >
                   {{ t('quickMatchesNoSearchResults') }}
@@ -1125,10 +1163,9 @@ const handleQuickSwitch = async (entry: SavedTournamentEntry) => {
 
               <BracketTreeView
                 v-else-if="viewMode === 'bracket'"
-                :matches="bracketStore.matches"
-                :highlighted-ids="bracketHighlightedIds"
-                :dimmed-ids="bracketDimmedIds"
-                :availability-by-match-id="availabilityByMatchId"
+                :matches="[...sourceMatches]"
+                :highlighted-ids="bracketFilterState.highlightedIds"
+                :dimmed-ids="bracketFilterState.dimmedIds"
                 :new-playable-match-ids="newPlayableMatchIdSet"
               />
             </template>

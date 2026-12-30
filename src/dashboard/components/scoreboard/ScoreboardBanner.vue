@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { CHARACTER_GAME_KEY } from '../../composables/useCharacterGame';
+import { useDashboardUi } from '../../composables/useDashboardUi';
+import { useTourDemoAssets } from '../../composables/useTourDemoAssets';
 import { t } from '../../i18n';
 import { useBracketStore } from '../../stores/bracket';
 import { usePacksStore } from '../../stores/packs';
@@ -14,6 +16,7 @@ import {
   getBannerPalette,
   type SideMatchProgress,
 } from '../../util/scoreboard-banner';
+import { TOUR_DEMO_SCOREBOARD } from '../../util/tour-demo-data';
 
 defineOptions({ name: 'ScoreboardBanner' });
 
@@ -41,6 +44,21 @@ const scoreboardStore = useScoreboardStore();
 const playersStore = usePlayersStore();
 const packRegistry = usePacksStore();
 const bracketStore = useBracketStore();
+const ux = useDashboardUi();
+const demoAssets = useTourDemoAssets();
+
+const isTourDemo = computed(() => {
+  if (ux.activeTourId.value !== 'dashboard') return false;
+  const sb = scoreboardStore.scoreboard;
+  return (
+    !sb.leftPlayerId &&
+    !sb.rightPlayerId &&
+    !sb.leftNameOverride &&
+    !sb.rightNameOverride &&
+    sb.leftScore === 0 &&
+    sb.rightScore === 0
+  );
+});
 
 const {
   characterOptions,
@@ -76,6 +94,13 @@ watch(
   },
 );
 
+watch(isTourDemo, () => {
+  heroLoadError.value = false;
+  logoLoadError.value = false;
+  imageLoadErrors.value.left = false;
+  imageLoadErrors.value.right = false;
+});
+
 watch(leftCharacterImage, () => {
   imageLoadErrors.value.left = false;
 });
@@ -84,17 +109,19 @@ watch(rightCharacterImage, () => {
   imageLoadErrors.value.right = false;
 });
 
-const heroUrl = computed(() =>
-  isActivePackInstalled.value && activePack.value && !heroLoadError.value
+const heroUrl = computed(() => {
+  if (isTourDemo.value && !heroLoadError.value) return demoAssets.heroUrl.value;
+  return isActivePackInstalled.value && activePack.value && !heroLoadError.value
     ? packRegistry.getLocalHeroUrl(activePack.value.id)
-    : '',
-);
+    : '';
+});
 
-const logoUrl = computed(() =>
-  isActivePackInstalled.value && activePack.value && !logoLoadError.value
+const logoUrl = computed(() => {
+  if (isTourDemo.value && !logoLoadError.value) return demoAssets.logoUrl.value;
+  return isActivePackInstalled.value && activePack.value && !logoLoadError.value
     ? packRegistry.getLocalLogoUrl(activePack.value.id)
-    : '',
-);
+    : '';
+});
 
 const palette = computed(() =>
   getBannerPalette(scoreboardStore.scoreboard.game, packRegistry.registry?.packs),
@@ -107,15 +134,19 @@ const bannerStyle = computed(() => ({
 
 const showFormatPips = computed(
   () =>
+    isTourDemo.value ||
     bracketStore.attached.provider !== null ||
     bracketStore.activeMatch !== null ||
     bracketStore.matchFormatPreference !== 'auto',
 );
 
-const roundLabel = computed(() => scoreboardStore.scoreboard.round.trim());
+const roundLabel = computed(() =>
+  isTourDemo.value ? TOUR_DEMO_SCOREBOARD.round : scoreboardStore.scoreboard.round.trim(),
+);
 
 const formatLabel = computed(() => {
   if (!showFormatPips.value) return '';
+  if (isTourDemo.value) return `Bo${TOUR_DEMO_SCOREBOARD.bestOf}`;
   const fmt = bracketStore.activeMatchFormat;
   return fmt.targetWins >= 5
     ? t('matchFormatFtLabel', { wins: fmt.targetWins })
@@ -164,8 +195,44 @@ onBeforeUnmount(() => {
 });
 
 const buildSideData = (side: Side): BannerSideView => {
-  const sb = scoreboardStore.scoreboard;
   const isLeft = side === 'left';
+  if (isTourDemo.value) {
+    const displayName = isLeft ? TOUR_DEMO_SCOREBOARD.leftPlayer : TOUR_DEMO_SCOREBOARD.rightPlayer;
+    const teamName = isLeft ? TOUR_DEMO_SCOREBOARD.leftTeam : TOUR_DEMO_SCOREBOARD.rightTeam;
+    const countryCode = isLeft
+      ? TOUR_DEMO_SCOREBOARD.leftCountry
+      : TOUR_DEMO_SCOREBOARD.rightCountry;
+    const score = isLeft ? TOUR_DEMO_SCOREBOARD.leftScore : TOUR_DEMO_SCOREBOARD.rightScore;
+    const opponentScore = isLeft ? TOUR_DEMO_SCOREBOARD.rightScore : TOUR_DEMO_SCOREBOARD.leftScore;
+    const bracketStatus = isLeft
+      ? TOUR_DEMO_SCOREBOARD.leftBracketStatus
+      : TOUR_DEMO_SCOREBOARD.rightBracketStatus;
+    const rawDemoCharImage = isLeft
+      ? demoAssets.leftCharacterImage.value
+      : demoAssets.rightCharacterImage.value;
+    const demoCharImage = imageLoadErrors.value[side] ? '' : rawDemoCharImage;
+    const demoCharLabel = isLeft
+      ? demoAssets.leftCharacterLabel.value
+      : demoAssets.rightCharacterLabel.value;
+    return {
+      side,
+      fallbackLabel: t(isLeft ? 'scoreboardLeft' : 'scoreboardRight'),
+      displayName,
+      headline: displayName,
+      teamName,
+      flagUrl: getFlagSvgUrl(countryCode),
+      countryCode,
+      characterLabel: demoCharLabel,
+      characterImage: demoCharImage,
+      characterDlc: false,
+      bracketStatus,
+      score,
+      progress: getSideMatchProgress(score, opponentScore, TOUR_DEMO_SCOREBOARD.targetWins),
+      hasData: true,
+    };
+  }
+
+  const sb = scoreboardStore.scoreboard;
   const playerId = isLeft ? sb.leftPlayerId : sb.rightPlayerId;
   const player = playersStore.players[playerId];
   const nameOverride = isLeft ? sb.leftNameOverride : sb.rightNameOverride;

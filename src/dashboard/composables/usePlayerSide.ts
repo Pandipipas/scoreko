@@ -16,7 +16,10 @@ export interface PlayerSelectOption {
   tournamentName: string | null;
   isInActiveTournament: boolean;
   isTournamentOnly: boolean;
+  searchText: string;
 }
+
+const playerLabelCollator = new Intl.Collator(undefined, { sensitivity: 'base' });
 
 export const buildPrioritizedPlayerOptions = (
   players: Schemas.Players,
@@ -38,14 +41,19 @@ export const buildPrioritizedPlayerOptions = (
         )
       : undefined;
     const primary = matchingActive ?? participations[0] ?? null;
+    const label = player.gamertag || id;
+    const tournamentName = primary?.tournamentName ?? null;
 
     return {
       value: id,
-      label: player.gamertag || id,
+      label,
       source: primary?.source ?? null,
-      tournamentName: primary?.tournamentName ?? null,
+      tournamentName,
       isInActiveTournament: Boolean(matchingActive),
       isTournamentOnly: Boolean(record?.tournamentOnly),
+      searchText: tournamentName
+        ? `${label}\0${tournamentName}`.toLowerCase()
+        : label.toLowerCase(),
     };
   });
 
@@ -58,8 +66,55 @@ export const buildPrioritizedPlayerOptions = (
   return options.sort((a, b) => {
     const rankDiff = getRank(a) - getRank(b);
     if (rankDiff !== 0) return rankDiff;
-    return a.label.localeCompare(b.label, undefined, { sensitivity: 'base' });
+    return playerLabelCollator.compare(a.label, b.label);
   });
+};
+
+// Share sorted options and gamertag lookup across left/right PlayerSidePanel instances.
+let cachedOptionsKey: {
+  players: Schemas.Players;
+  tournamentPlayers: TournamentPlayersMap;
+  slug: string | null;
+  provider: TournamentSource | null;
+  result: PlayerSelectOption[];
+} | null = null;
+
+let cachedGamertagsKey: {
+  players: Schemas.Players;
+  result: Set<string>;
+} | null = null;
+
+const getCachedPrioritizedPlayerOptions = (
+  players: Schemas.Players,
+  tournamentPlayers: TournamentPlayersMap,
+  slug: string | null,
+  provider: TournamentSource | null,
+): PlayerSelectOption[] => {
+  if (
+    cachedOptionsKey &&
+    cachedOptionsKey.players === players &&
+    cachedOptionsKey.tournamentPlayers === tournamentPlayers &&
+    cachedOptionsKey.slug === slug &&
+    cachedOptionsKey.provider === provider
+  ) {
+    return cachedOptionsKey.result;
+  }
+  const result = buildPrioritizedPlayerOptions(players, tournamentPlayers, { slug, provider });
+  cachedOptionsKey = { players, tournamentPlayers, slug, provider, result };
+  return result;
+};
+
+const getCachedNormalizedGamertags = (players: Schemas.Players): Set<string> => {
+  if (cachedGamertagsKey && cachedGamertagsKey.players === players) {
+    return cachedGamertagsKey.result;
+  }
+  const result = new Set<string>();
+  for (const player of Object.values(players)) {
+    const normalized = normalizeName(player.gamertag || '');
+    if (normalized) result.add(normalized);
+  }
+  cachedGamertagsKey = { players, result };
+  return result;
 };
 
 const normalizeName = (value: string) => value.trim().toLowerCase();
@@ -140,20 +195,18 @@ export function usePlayerSide(side: 'left' | 'right') {
   );
 
   const allPlayerOptions = computed<PlayerSelectOption[]>(() =>
-    buildPrioritizedPlayerOptions(playersStore.players, playersStore.tournamentPlayers, {
-      slug: bracketStore.attached.tournamentSlug,
-      provider: bracketStore.attached.provider,
-    }),
+    getCachedPrioritizedPlayerOptions(
+      playersStore.players,
+      playersStore.tournamentPlayers,
+      bracketStore.attached.tournamentSlug,
+      bracketStore.attached.provider,
+    ),
   );
 
   const playerOptions = computed<PlayerSelectOption[]>(() => {
     const needle = filter.value.toLowerCase();
     const options = needle
-      ? allPlayerOptions.value.filter(
-          (o) =>
-            o.label.toLowerCase().includes(needle) ||
-            (o.tournamentName && o.tournamentName.toLowerCase().includes(needle)),
-        )
+      ? allPlayerOptions.value.filter((o) => o.searchText.includes(needle))
       : allPlayerOptions.value;
 
     if (playerId.value === CUSTOM_ID && nameOverride.value.trim()) {
@@ -165,6 +218,7 @@ export function usePlayerSide(side: 'left' | 'right') {
           tournamentName: null,
           isInActiveTournament: false,
           isTournamentOnly: false,
+          searchText: nameOverride.value.toLowerCase(),
         },
         ...options,
       ];
@@ -174,14 +228,7 @@ export function usePlayerSide(side: 'left' | 'right') {
 
   const selectedPlayer = computed(() => playersStore.players[playerId.value]);
 
-  const normalizedGamertags = computed(() => {
-    const tags = new Set<string>();
-    for (const player of Object.values(playersStore.players)) {
-      const normalized = normalizeName(player.gamertag || '');
-      if (normalized) tags.add(normalized);
-    }
-    return tags;
-  });
+  const normalizedGamertags = computed(() => getCachedNormalizedGamertags(playersStore.players));
 
   const getPlayerLabel = (id: string): string => {
     if (!id) return '';

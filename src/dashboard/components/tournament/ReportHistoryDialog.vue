@@ -288,6 +288,7 @@ const undoEntry = async (entry: ReportHistoryEntry, reloadToScoreboard: boolean)
           dense
           outlined
           clearable
+          clear-value=""
           debounce="120"
           color="primary"
           :placeholder="t('reportHistorySearchPlaceholder')"

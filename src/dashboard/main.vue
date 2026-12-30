@@ -17,6 +17,7 @@ const AboutDialog = defineAsyncComponent(() => import('./components/about/AboutD
 const CommandPaletteDialog = defineAsyncComponent(
   () => import('./components/common/CommandPaletteDialog.vue'),
 );
+const OnboardingTour = defineAsyncComponent(() => import('./components/common/OnboardingTour.vue'));
 const QuickGuideDialog = defineAsyncComponent(
   () => import('./components/common/QuickGuideDialog.vue'),
 );
@@ -93,10 +94,19 @@ const router = useRouter();
 const bracketStore = useBracketStore();
 const shortcutSettingsStore = useShortcutSettingsStore();
 
+const onboardingTourMounted = ref(false);
 const quickGuideMounted = ref(false);
 const commandPaletteMounted = ref(false);
 const settingsMounted = ref(false);
 const aboutMounted = ref(false);
+
+watch(
+  ux.isTourOpen,
+  (open) => {
+    if (open) onboardingTourMounted.value = true;
+  },
+  { immediate: true },
+);
 
 watch(
   ux.quickGuideOpen,
@@ -180,6 +190,7 @@ const onShortcutPress = (event: KeyboardEvent) => {
     return;
   }
   if (event.key === '?' || (event.shiftKey && event.key === '/')) {
+    if (ux.isTourOpen.value) return;
     event.preventDefault();
     ux.quickGuideOpen.value = !ux.quickGuideOpen.value;
   }
@@ -227,6 +238,12 @@ onUnmounted(() => {
       </ErrorBoundary>
     </QPageContainer>
 
+    <OnboardingTour
+      v-if="onboardingTourMounted"
+      :is-mobile="isMobile"
+      :drawer-open="drawerOpen"
+      @set-drawer="drawerOpen = $event"
+    />
     <QuickGuideDialog v-if="quickGuideMounted" />
     <CommandPaletteDialog v-if="commandPaletteMounted" />
     <SettingsDialog v-if="settingsMounted" />

@@ -73,27 +73,12 @@ mod tests {
     use super::*;
     use crate::config::BundleConfig;
     use crate::packs::{PackPalette, PackRegistryEntry};
-    use std::path::PathBuf;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    fn create_temp_dir(test_name: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "scoreko-pack-registry-test-{}-{}-{}",
-            test_name,
-            std::process::id(),
-            nanos
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
+    use crate::util::fs::TestDir;
 
     #[tokio::test]
     async fn detects_available_updates_when_local_and_registry_versions_differ() {
-        let root = create_temp_dir("updates");
+        let root_dir = TestDir::new("pack-registry-updates");
+        let root = root_dir.path();
         let replicants_dir = root.join("replicants");
         let packs_dir = root.join("packs");
         std::fs::create_dir_all(&packs_dir).unwrap();
@@ -159,7 +144,5 @@ mod tests {
                 }
             })
         );
-
-        let _ = std::fs::remove_dir_all(&root);
     }
 }

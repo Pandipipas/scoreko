@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useHead } from '@unhead/vue';
-import { computed, onBeforeUnmount, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   GRAPHICS,
   buildGraphicUrl,
@@ -10,6 +10,7 @@ import {
   type PreviewBackdrop,
 } from '@/shared/graphics';
 import { commentarySkins } from '@/shared/commentary-skins';
+import { resolveOverlaySkin, type OverlaySkinMeta } from '@/shared/overlay-skins';
 import { scoreboardSkins } from '@/shared/scoreboard-skins';
 import GraphicOverlayCard, { type SkinOption } from '../components/graphics/GraphicOverlayCard.vue';
 import GraphicPreviewDialog from '../components/graphics/GraphicPreviewDialog.vue';
@@ -17,6 +18,8 @@ import { useNotify } from '../composables/useNotify';
 import { useDashboardUi } from '../composables/useDashboardUi';
 import { t } from '../i18n';
 import { useGraphicsSettingsStore } from '../stores/graphics-settings';
+import { usePacksStore } from '../stores/packs';
+import { useScoreboardStore } from '../stores/scoreboard';
 import { copyTextToClipboard } from '../util/clipboard';
 
 defineOptions({ name: 'GraphicsView' });
@@ -31,11 +34,16 @@ interface GraphicCardItem {
   url: string;
   previewUrl: string;
   skinOptions: SkinOption[];
+  themeValue: string;
+  adaptationValue: string;
+  adaptationOptions: SkinOption[];
 }
 
 useHead(() => ({ title: t('graphicsTitle') }));
 
 const graphicsStore = useGraphicsSettingsStore();
+const packsStore = usePacksStore();
+const scoreboardStore = useScoreboardStore();
 const ux = useDashboardUi();
 const { notifySuccess, notifyError } = useNotify();
 
@@ -45,9 +53,27 @@ const previewVisible = ref<Record<GraphicCardId, boolean>>({
   scoreboard: true,
   commentary: true,
 });
-const previewBackdrop = ref<PreviewBackdrop>('checker');
+const previewBackdrop = ref<PreviewBackdrop>('ingame');
 const copiedCardId = ref<GraphicCardId | null>(null);
 const expandedCardId = ref<GraphicCardId | null>(null);
+
+const activePackId = computed(() =>
+  packsStore.getInstalledPackIdByGameName(scoreboardStore.scoreboard.game),
+);
+
+const activePackIngameUrl = computed(() =>
+  activePackId.value ? packsStore.getLocalIngameUrl(activePackId.value) : '',
+);
+
+const ingameImageFailed = ref(false);
+
+watch(activePackIngameUrl, () => {
+  ingameImageFailed.value = false;
+});
+
+const hasIngameBackdrop = computed(
+  () => Boolean(activePackIngameUrl.value) && !ingameImageFailed.value,
+);
 
 let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -62,6 +88,55 @@ const commentaryGraphic = GRAPHICS.find((graphic) => getGraphicKey(graphic).incl
 const withSampleQuery = (url: string): string =>
   samplePreviewActive.value ? `${url}${url.includes('?') ? '&' : '?'}preview=sample` : url;
 
+const getSkinRegistry = (cardId: GraphicCardId): readonly OverlaySkinMeta[] =>
+  cardId === 'scoreboard' ? scoreboardSkins : commentarySkins;
+
+const getSkinValue = (cardId: GraphicCardId): string =>
+  cardId === 'scoreboard' ? graphicsStore.scoreboardSkin : graphicsStore.commentarySkin;
+
+const setSkinValue = (cardId: GraphicCardId, value: string) => {
+  if (!value) return;
+  if (cardId === 'scoreboard') {
+    graphicsStore.scoreboardSkin = value;
+  } else {
+    graphicsStore.commentarySkin = value;
+  }
+};
+
+const setThemeValue = (cardId: GraphicCardId, nextThemeId: string) => {
+  if (!nextThemeId) return;
+  const resolved = resolveOverlaySkin(getSkinRegistry(cardId), getSkinValue(cardId));
+  if (resolved?.skin.id === nextThemeId) return;
+  setSkinValue(cardId, nextThemeId);
+};
+
+const buildSkinCardSelection = (cardId: GraphicCardId) => {
+  const registry = getSkinRegistry(cardId);
+  const activeId = getSkinValue(cardId);
+  const resolved = resolveOverlaySkin(registry, activeId);
+  const activeTheme = resolved?.skin ?? registry[0];
+  const themeValue = activeTheme?.id ?? activeId;
+  const adaptationOptions: SkinOption[] = activeTheme?.adaptations?.length
+    ? [
+        { label: t('graphicsSkinAdaptationStandard'), value: activeTheme.id },
+        ...activeTheme.adaptations.map((adaptation) => ({
+          label: adaptation.name,
+          value: adaptation.id,
+        })),
+      ]
+    : [];
+
+  return {
+    skinOptions: registry.map((skin) => ({
+      label: skin.name,
+      value: skin.id,
+    })),
+    themeValue,
+    adaptationValue: resolved?.resolvedId ?? themeValue,
+    adaptationOptions,
+  };
+};
+
 const cards = computed<GraphicCardItem[]>(() => {
   const result: GraphicCardItem[] = [];
 
@@ -74,10 +149,7 @@ const cards = computed<GraphicCardItem[]>(() => {
       graphic: canonicalScoreboardGraphic,
       url,
       previewUrl: withSampleQuery(url),
-      skinOptions: scoreboardSkins.map((skin) => ({
-        label: skin.name,
-        value: skin.id,
-      })),
+      ...buildSkinCardSelection('scoreboard'),
     });
   }
 
@@ -90,10 +162,7 @@ const cards = computed<GraphicCardItem[]>(() => {
       graphic: commentaryGraphic,
       url,
       previewUrl: withSampleQuery(url),
-      skinOptions: commentarySkins.map((skin) => ({
-        label: skin.name,
-        value: skin.id,
-      })),
+      ...buildSkinCardSelection('commentary'),
     });
   }
 
@@ -112,18 +181,6 @@ const isDialogOpen = computed({
     }
   },
 });
-
-const getSkinValue = (cardId: GraphicCardId): string =>
-  cardId === 'scoreboard' ? graphicsStore.scoreboardSkin : graphicsStore.commentarySkin;
-
-const setSkinValue = (cardId: GraphicCardId, value: string) => {
-  if (!value) return;
-  if (cardId === 'scoreboard') {
-    graphicsStore.scoreboardSkin = value;
-  } else {
-    graphicsStore.commentarySkin = value;
-  }
-};
 
 const restoreSamplePreview = () => {
   samplePreviewActive.value = false;
@@ -154,7 +211,6 @@ const copyUrl = async (card: GraphicCardItem) => {
   }
 
   copiedCardId.value = card.id;
-  ux.markObsConfigured();
   notifySuccess(t('graphicsCopied'));
   copyResetTimer = setTimeout(() => {
     copiedCardId.value = null;
@@ -167,7 +223,6 @@ const openUrl = (card: GraphicCardItem) => {
 };
 
 const onDragStart = (event: DragEvent, card: GraphicCardItem) => {
-  ux.markObsConfigured();
   const payload = JSON.stringify(buildObsDragPayload(origin, card.graphic));
 
   event.dataTransfer?.setData('text/uri-list', card.url);
@@ -177,10 +232,25 @@ const onDragStart = (event: DragEvent, card: GraphicCardItem) => {
   event.dataTransfer?.setDragImage?.(new Image(), 0, 0);
 };
 
+let tourTimer: ReturnType<typeof setTimeout> | null = null;
+
+onMounted(() => {
+  if (!ux.hasCompletedTour('graphics')) {
+    tourTimer = setTimeout(() => {
+      tourTimer = null;
+      ux.maybeAutoStartTour('graphics');
+    }, 350);
+  }
+});
+
 onBeforeUnmount(() => {
   if (copyResetTimer) {
     clearTimeout(copyResetTimer);
     copyResetTimer = null;
+  }
+  if (tourTimer !== null) {
+    clearTimeout(tourTimer);
+    tourTimer = null;
   }
 });
 </script>
@@ -188,7 +258,7 @@ onBeforeUnmount(() => {
 <template>
   <QPage class="app-page">
     <div class="graphics-content app-page__inner">
-      <div class="graphics-toolbar q-mb-md dashboard-stagger-1">
+      <div class="graphics-toolbar q-mb-md dashboard-stagger-1" data-tour="graphics-toolbar">
         <div class="graphics-toolbar__actions">
           <QBtn
             outline
@@ -292,6 +362,7 @@ onBeforeUnmount(() => {
           :key="card.id"
           class="col-12 col-lg-6"
           :class="`dashboard-stagger-${(index % 3) + 1}`"
+          :data-tour="`graphics-card-${card.id}`"
         >
           <GraphicOverlayCard
             :label="card.label"
@@ -299,14 +370,20 @@ onBeforeUnmount(() => {
             :graphic="card.graphic"
             :url="card.url"
             :preview-url="card.previewUrl"
-            :skin-value="getSkinValue(card.id)"
+            :skin-value="card.themeValue"
             :skin-options="card.skinOptions"
+            :adaptation-value="card.adaptationValue"
+            :adaptation-options="card.adaptationOptions"
             :preview-visible="previewVisible[card.id]"
             :copied="copiedCardId === card.id"
             :backdrop="previewBackdrop"
-            @update:skin-value="setSkinValue(card.id, $event)"
+            :backdrop-image-url="activePackIngameUrl"
+            :ingame-available="hasIngameBackdrop"
+            @update:skin-value="setThemeValue(card.id, $event)"
+            @update:adaptation-value="setSkinValue(card.id, $event)"
             @update:preview-visible="previewVisible[card.id] = $event"
             @update:backdrop="previewBackdrop = $event"
+            @backdrop-image-error="ingameImageFailed = true"
             @copy="copyUrl(card)"
             @open-browser="openUrl(card)"
             @drag-start="onDragStart($event, card)"
@@ -323,8 +400,11 @@ onBeforeUnmount(() => {
       :url="expandedCard?.url ?? ''"
       :preview-url="expandedCard?.previewUrl ?? ''"
       :backdrop="previewBackdrop"
+      :backdrop-image-url="activePackIngameUrl"
+      :ingame-available="hasIngameBackdrop"
       :copied="expandedCard ? copiedCardId === expandedCard.id : false"
       @update:backdrop="previewBackdrop = $event"
+      @backdrop-image-error="ingameImageFailed = true"
       @copy="expandedCard && copyUrl(expandedCard)"
       @open-browser="expandedCard && openUrl(expandedCard)"
     />

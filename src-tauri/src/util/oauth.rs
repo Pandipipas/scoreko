@@ -6,7 +6,7 @@ use tracing::{info, warn};
 use crate::startgg::{OAuthMode, OAuthTokenResponse};
 use crate::util::http_client::HttpClient;
 use crate::util::json::json_str;
-use crate::util::oauth_server::{OAuthConfig, OAuthServer, OAuthSessionState};
+use crate::util::oauth_server::{OAuthConfig, OAuthServer};
 use crate::util::token_store::TokenStore;
 
 pub fn resolve_oauth_mode(
@@ -210,6 +210,42 @@ pub async fn fetch_proxy_client_id(
     Ok(client_id)
 }
 
+pub async fn exchange_oauth_code_for_token(
+    http_client: &HttpClient,
+    provider_slug: &str,
+    mode: &OAuthMode,
+    token_endpoints: &[String],
+    code: &str,
+    redirect_uri: &str,
+) -> Result<String, String> {
+    match mode {
+        OAuthMode::Dev {
+            client_id,
+            client_secret,
+        } => {
+            exchange_code_at_endpoints(
+                http_client,
+                token_endpoints,
+                code,
+                redirect_uri,
+                client_id,
+                client_secret,
+            )
+            .await
+        }
+        OAuthMode::Proxy { proxy_base_url } => {
+            exchange_code_via_proxy(
+                http_client,
+                provider_slug,
+                code,
+                redirect_uri,
+                proxy_base_url,
+            )
+            .await
+        }
+    }
+}
+
 pub fn warm_oauth_proxy(
     log_tag: &'static str,
     provider_slug: &'static str,
@@ -287,19 +323,15 @@ pub fn get_oauth_session_status_response(
         return Err("Missing OAuth session id".to_string());
     }
 
-    let Some(mut status) = oauth_server.get_session_status(&session_id) else {
+    let Some(result) = oauth_server.resolve_session_status(&session_id, |token| {
+        token_store
+            .set_token(provider_key, token)
+            .map_err(|e| format!("Failed to store OAuth token: {}", e))
+    }) else {
         return Err("OAuth session not found".to_string());
     };
 
-    if status.status == OAuthSessionState::Completed {
-        if let Some(ref token) = status.token {
-            token_store
-                .set_token(provider_key, token)
-                .map_err(|e| format!("Failed to store OAuth token: {}", e))?;
-            status.token = None;
-        }
-    }
-
+    let status = result?;
     serde_json::to_value(status).map_err(|e| e.to_string())
 }
 

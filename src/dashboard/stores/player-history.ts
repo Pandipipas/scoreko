@@ -113,6 +113,7 @@ export const usePlayerHistoryStore = defineStore('playerHistory', () => {
           force: options?.force ?? false,
           ...(options?.maxTournaments ? { maxTournaments: options.maxTournaments } : {}),
         },
+        { timeoutMs: 0 },
       );
       revision.value += 1;
       await loadSummary();

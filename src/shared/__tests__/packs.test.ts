@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { appendAssetVersion, computePackUpdateDiff, formatPackBytes } from '@/shared/packs';
+import { getCharacterImageRepoUrl, getPackLogoUrl } from '@/shared/pack-config';
 import {
   getCharactersByGame,
   registerInstalledPack,
@@ -117,5 +118,32 @@ describe('packs & characters cache busting', () => {
     expect(formatPackBytes(2048)).toBe('2.0 KB');
     expect(formatPackBytes(5 * 1024 * 1024)).toBe('5.0 MB');
     expect(formatPackBytes(-1024)).toBe('-1.0 KB');
+  });
+
+  it('builds remote Gitea and GitHub pack URLs without double slashes', () => {
+    const giteaWithSlash = {
+      baseUrl: 'https://gitea.panver.cloud/',
+      owner: 'Pandipipas',
+      repo: 'scoreko-packs',
+      branch: 'main',
+    };
+    const giteaWithoutSlash = {
+      ...giteaWithSlash,
+      baseUrl: 'https://gitea.panver.cloud',
+    };
+    const github = {
+      ...giteaWithSlash,
+      baseUrl: 'https://github.com/',
+    };
+
+    expect(getPackLogoUrl(giteaWithSlash, 'sf6')).toBe(
+      'https://gitea.panver.cloud/Pandipipas/scoreko-packs/raw/branch/main/sf6/logo.webp',
+    );
+    expect(getCharacterImageRepoUrl(giteaWithoutSlash, 'sf6', 'ryu', 'webp')).toBe(
+      'https://gitea.panver.cloud/Pandipipas/scoreko-packs/raw/branch/main/sf6/characters/ryu.webp',
+    );
+    expect(getPackLogoUrl(github, 'sf6')).toBe(
+      'https://raw.githubusercontent.com/Pandipipas/scoreko-packs/main/sf6/logo.webp',
+    );
   });
 });

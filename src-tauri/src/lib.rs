@@ -79,6 +79,7 @@ impl AppState {
             replicants.clone(),
             paths.encryption_key_path.clone(),
         ));
+        token_store.reconcile_auth_state();
         let startgg_oauth = Arc::new(OAuthServer::default_startgg(port));
         let challonge_oauth = Arc::new(OAuthServer::default_challonge(port));
         let packs_service = Arc::new(PacksService::new(
@@ -108,6 +109,7 @@ impl AppState {
             crate::brand::DEFAULT_GITHUB_OWNER,
             crate::brand::DEFAULT_GITHUB_REPO,
             paths.pending_changelog_path.clone(),
+            Some(replicants.clone()),
         ));
         let shortcuts_service = Arc::new(GlobalShortcutService::new(
             replicants.clone(),

@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
 use parking_lot::RwLock;
@@ -12,7 +13,7 @@ use tokio::sync::{broadcast, Mutex as AsyncMutex};
 use tracing::{debug, error, warn};
 
 use crate::config::BundleConfig;
-use crate::util::fs::write_atomic;
+use crate::util::fs::{backup_corrupt_file, read_to_string_with_retry, write_atomic};
 
 const SCHEMA_ATTACHED_BRACKET: &str = include_str!("../../schemas/attachedBracket.json");
 const SCHEMA_AVAILABLE_UPDATES: &str = include_str!("../../schemas/availableUpdates.json");
@@ -26,8 +27,6 @@ const SCHEMA_PACK_REGISTRY: &str = include_str!("../../schemas/packRegistry.json
 const SCHEMA_PACKS_CONFIG: &str = include_str!("../../schemas/packsConfig.json");
 const SCHEMA_PLAYERS: &str = include_str!("../../schemas/players.json");
 const SCHEMA_SCOREBOARD: &str = include_str!("../../schemas/scoreboard.json");
-const SCHEMA_STARTGG_PARTICIPANT_ENTRANT_MAP: &str =
-    include_str!("../../schemas/startggParticipantEntrantMap.json");
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ReplicantUpdateEvent {
@@ -148,14 +147,6 @@ fn build_replicant_specs(bundle_config: &BundleConfig) -> Result<Vec<ReplicantSp
             persistent: false,
         },
         ReplicantSpec {
-            name: "startggParticipantEntrantMap",
-            default_value: extract_schema_default(
-                "startggParticipantEntrantMap",
-                SCHEMA_STARTGG_PARTICIPANT_ENTRANT_MAP,
-            )?,
-            persistent: true,
-        },
-        ReplicantSpec {
             name: "challongeParticipantsMap",
             default_value: extract_schema_default(
                 "challongeParticipantsMap",
@@ -200,21 +191,53 @@ impl ReplicantStore {
             let value = if spec.persistent {
                 let file_path = Self::file_path_for(&replicants_dir, spec.name)?;
                 if file_path.is_file() {
-                    match fs::read_to_string(&file_path)
-                        .ok()
-                        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-                    {
-                        Some(loaded) => loaded,
-                        None => {
+                    match read_to_string_with_retry(&file_path, 3, Duration::from_millis(50)) {
+                        Ok(raw) => match serde_json::from_str::<Value>(&raw) {
+                            Ok(loaded) => loaded,
+                            Err(parse_err) => {
+                                let backup_path =
+                                    backup_corrupt_file(&file_path).with_context(|| {
+                                        format!(
+                                            "Failed to back up corrupted replicant file {:?} ({})",
+                                            file_path, parse_err
+                                        )
+                                    })?;
+                                warn!(
+                                    "Corrupted replicant file {:?} ({}); backed up to {:?} and resetting to default",
+                                    file_path, parse_err, backup_path
+                                );
+                                Self::write_replicant_file_sync(
+                                    &file_path,
+                                    &serde_json::to_string_pretty(&spec.default_value)?,
+                                )?;
+                                spec.default_value.clone()
+                            }
+                        },
+                        Err(io_err) if io_err.kind() == std::io::ErrorKind::InvalidData => {
+                            let backup_path =
+                                backup_corrupt_file(&file_path).with_context(|| {
+                                    format!(
+                                        "Failed to back up non-UTF8 replicant file {:?} ({})",
+                                        file_path, io_err
+                                    )
+                                })?;
                             warn!(
-                                "Corrupted or unreadable replicant file {:?}; resetting to default",
-                                file_path
+                                "Unreadable (non-UTF8) replicant file {:?} ({}); backed up to {:?} and resetting to default",
+                                file_path, io_err, backup_path
                             );
                             Self::write_replicant_file_sync(
                                 &file_path,
                                 &serde_json::to_string_pretty(&spec.default_value)?,
                             )?;
                             spec.default_value.clone()
+                        }
+                        Err(io_err) => {
+                            return Err(io_err).with_context(|| {
+                                format!(
+                                    "Failed to read replicant file {:?}; refusing to overwrite with default",
+                                    file_path
+                                )
+                            });
                         }
                     }
                 } else {
@@ -599,12 +622,12 @@ mod tests {
     }
 
     #[test]
-    fn initializes_all_15_replicants_with_schema_defaults() {
+    fn initializes_all_14_replicants_with_schema_defaults() {
         let dir = create_temp_replicants_dir("defaults");
         let store = ReplicantStore::new(dir.clone(), &BundleConfig::default()).unwrap();
 
         let public = store.get_all_public();
-        assert_eq!(public.len(), 14);
+        assert_eq!(public.len(), 13);
         assert!(!public.contains_key("integration_tokens"));
         assert_eq!(store.get("integration_tokens"), Some(json!({})));
         assert_eq!(public.get("players"), Some(&json!({})));
@@ -613,7 +636,7 @@ mod tests {
                 .get("packsConfig")
                 .and_then(|v| v.get("baseUrl"))
                 .and_then(|v| v.as_str()),
-            Some("https://gitea.panver.cloud/")
+            Some(crate::brand::DEFAULT_PACKS_REPO_BASE_URL)
         );
 
         let _ = fs::remove_dir_all(&dir);
@@ -712,7 +735,7 @@ mod tests {
 
         for idx in 0..80 {
             store
-                .mutate("startggParticipantEntrantMap", |val| {
+                .mutate("challongeParticipantsMap", |val| {
                     if let Some(obj) = val.as_object_mut() {
                         obj.insert(format!("p_{}", idx), json!(format!("e_{}", idx)));
                     }
@@ -725,7 +748,7 @@ mod tests {
             let store_clone = store.clone();
             handles.push(tokio::spawn(async move {
                 store_clone
-                    .mutate("startggParticipantEntrantMap", |val| {
+                    .mutate("challongeParticipantsMap", |val| {
                         if let Some(obj) = val.as_object_mut() {
                             obj.insert(format!("p_{}", idx), json!(format!("e_{}", idx)));
                         }
@@ -738,7 +761,7 @@ mod tests {
         }
 
         store
-            .mutate("startggParticipantEntrantMap", |val| {
+            .mutate("challongeParticipantsMap", |val| {
                 if let Some(obj) = val.as_object_mut() {
                     obj.insert("final".to_string(), json!("ok"));
                 }
@@ -746,7 +769,7 @@ mod tests {
             .unwrap();
 
         let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(3);
-        let file_path = dir.join("startggParticipantEntrantMap.json");
+        let file_path = dir.join("challongeParticipantsMap.json");
         loop {
             if let Ok(raw) = fs::read_to_string(&file_path) {
                 if let Ok(parsed) = serde_json::from_str::<Value>(&raw) {
@@ -772,6 +795,42 @@ mod tests {
                 path
             );
         }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn backs_up_corrupt_players_file_before_resetting_to_default() {
+        let dir = create_temp_replicants_dir("corrupt_players");
+        let players_path = dir.join("players.json");
+        let broken_json = r#"{"p1":{"gamertag":"Daigo""#;
+        fs::write(&players_path, broken_json).unwrap();
+
+        let store = ReplicantStore::new(dir.clone(), &BundleConfig::default()).unwrap();
+        assert_eq!(store.get("players"), Some(json!({})));
+
+        let backup_path = dir.join("players.json.corrupt");
+        assert!(backup_path.is_file());
+        assert_eq!(fs::read_to_string(&backup_path).unwrap(), broken_json);
+        assert_eq!(fs::read_to_string(&players_path).unwrap().trim(), "{}");
+
+        // Second corruption should keep the first .corrupt backup intact
+        fs::write(&players_path, "{still-broken").unwrap();
+        let store2 = ReplicantStore::new(dir.clone(), &BundleConfig::default()).unwrap();
+        assert_eq!(store2.get("players"), Some(json!({})));
+        assert_eq!(fs::read_to_string(&backup_path).unwrap(), broken_json);
+
+        let corrupt_files: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| {
+                e.file_name()
+                    .to_str()
+                    .map(|n| n.starts_with("players.json.") && n.ends_with(".corrupt"))
+                    .unwrap_or(false)
+            })
+            .collect();
+        assert_eq!(corrupt_files.len(), 2);
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -13,29 +13,25 @@ export interface PrioritizedQuickMatch {
   availability: MatchAvailabilityResult;
 }
 
-function buildStreamQueueLookup(streamQueue: StreamQueueItem[]): Map<string, string> {
-  const map = new Map<string, string>();
+export function buildStreamQueueMaps(streamQueue: StreamQueueItem[]): {
+  streamMap: Map<string, string>;
+  stationMap: Map<string, string>;
+} {
+  const streamMap = new Map<string, string>();
+  const stationMap = new Map<string, string>();
   for (const item of streamQueue) {
-    const streamName = item.stream?.streamName || '';
+    const streamName = item.stream?.streamName?.trim() || '';
     for (const set of item.sets ?? []) {
-      if (set.id && !map.has(set.id)) {
-        map.set(set.id, streamName);
+      if (!set.id) continue;
+      if (!streamMap.has(set.id)) {
+        streamMap.set(set.id, streamName);
+      }
+      if (set.stationName && !stationMap.has(set.id)) {
+        stationMap.set(set.id, set.stationName);
       }
     }
   }
-  return map;
-}
-
-function buildStreamQueueStationLookup(streamQueue: StreamQueueItem[]): Map<string, string> {
-  const map = new Map<string, string>();
-  for (const item of streamQueue) {
-    for (const set of item.sets ?? []) {
-      if (set.id && set.stationName && !map.has(set.id)) {
-        map.set(set.id, set.stationName);
-      }
-    }
-  }
-  return map;
+  return { streamMap, stationMap };
 }
 
 const getMatchPriority = (
@@ -60,8 +56,7 @@ export function prioritizeQuickMatches(
   streamQueue: StreamQueueItem[] = [],
   manualStations: Record<string, string> = {},
 ): PrioritizedQuickMatch[] {
-  const streamMap = buildStreamQueueLookup(streamQueue);
-  const queueStationMap = buildStreamQueueStationLookup(streamQueue);
+  const { streamMap, stationMap: queueStationMap } = buildStreamQueueMaps(streamQueue);
   const busyIndex = buildBusyPlayerIndex(matches, activeMatchId, manualStations);
 
   const playable = matches.filter(

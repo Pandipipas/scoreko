@@ -12,6 +12,62 @@ import type {
 import { t } from '../../i18n';
 import type { AttachedBracket, RunActionOptions } from './storage';
 
+export interface ChallongeEditForm {
+  name: string;
+  tournamentType: 'double elimination' | 'single elimination' | 'round robin' | 'swiss';
+  gameName: string;
+  description: string;
+  openSignup: boolean;
+  checkInDuration: number | null;
+  holdThirdPlaceMatch: boolean;
+  grandFinalsModifier: '' | 'single match' | 'skip';
+}
+
+export function buildChallongeEditForm(d: ChallongeTournamentDetails): ChallongeEditForm {
+  const normalizedType = (d.tournamentType || 'double elimination').toLowerCase();
+  const validType =
+    normalizedType === 'single elimination' ||
+    normalizedType === 'round robin' ||
+    normalizedType === 'swiss'
+      ? normalizedType
+      : 'double elimination';
+
+  const gfm =
+    d.grandFinalsModifier === 'single match' || d.grandFinalsModifier === 'skip'
+      ? d.grandFinalsModifier
+      : '';
+
+  return {
+    name: d.name || '',
+    tournamentType: validType,
+    gameName: d.gameName || '',
+    description: d.description || '',
+    openSignup: Boolean(d.openSignup),
+    checkInDuration: d.checkInDuration ?? null,
+    holdThirdPlaceMatch: Boolean(d.holdThirdPlaceMatch),
+    grandFinalsModifier: gfm,
+  };
+}
+
+const normalizeCheckIn = (val: number | string | null | undefined): number | null => {
+  if (val === null || val === undefined || val === '') return null;
+  const num = Number(val);
+  return Number.isFinite(num) ? num : null;
+};
+
+export function areChallongeEditFormsEqual(a: ChallongeEditForm, b: ChallongeEditForm): boolean {
+  return (
+    a.name === b.name &&
+    a.tournamentType === b.tournamentType &&
+    a.gameName === b.gameName &&
+    a.description === b.description &&
+    a.openSignup === b.openSignup &&
+    normalizeCheckIn(a.checkInDuration) === normalizeCheckIn(b.checkInDuration) &&
+    a.holdThirdPlaceMatch === b.holdThirdPlaceMatch &&
+    a.grandFinalsModifier === b.grandFinalsModifier
+  );
+}
+
 export interface ChallongeActionsContext {
   provider: Ref<'startgg' | 'challonge' | null>;
   challongeTournamentSlug: Ref<string>;
@@ -32,6 +88,9 @@ export interface ChallongeActionsContext {
   syncCurrentPresetMetadata: (tournamentName?: string) => void;
   removeSavedTournament: (key: string) => void;
   detachTournament: () => void;
+  getContextGen: () => number;
+  nextParticipantsSeq: () => number;
+  getParticipantsSeq: () => number;
 }
 
 export function createChallongeBracketActions(ctx: ChallongeActionsContext) {
@@ -44,8 +103,6 @@ export function createChallongeBracketActions(ctx: ChallongeActionsContext) {
           'challonge:createTournament',
           params,
         );
-        ctx.challongeTournamentSlug.value = created.slug;
-        ctx.provider.value = 'challonge';
         ctx.notifySuccess(t('challongeCreateSuccess'));
         return created;
       },
@@ -79,8 +136,9 @@ export function createChallongeBracketActions(ctx: ChallongeActionsContext) {
     return ok === true;
   };
 
-  const updateChallongeTournament = (slug: string, params: UpdateTournamentParams) =>
-    ctx.runBracketAction(
+  const updateChallongeTournament = (slug: string, params: UpdateTournamentParams) => {
+    const gen = ctx.getContextGen();
+    return ctx.runBracketAction(
       async () => {
         const updated: ChallongeTournamentDetails = await appBridge.sendMessage(
           'challonge:updateTournament',
@@ -89,6 +147,7 @@ export function createChallongeBracketActions(ctx: ChallongeActionsContext) {
             ...params,
           },
         );
+        if (gen !== ctx.getContextGen()) return updated;
         ctx.challongeDetails.value = updated;
         if (updated.name) {
           ctx.syncCurrentPresetMetadata(updated.name);
@@ -102,6 +161,7 @@ export function createChallongeBracketActions(ctx: ChallongeActionsContext) {
         errorFallback: t('challongeUpdateFailed'),
       },
     );
+  };
 
   const deleteChallongeTournament = async (slug: string): Promise<boolean> => {
     const ok = await ctx.runBracketAction(
@@ -131,10 +191,15 @@ export function createChallongeBracketActions(ctx: ChallongeActionsContext) {
     payload: Record<string, unknown>,
     errorFallback: string,
     options?: { successMsg?: string; afterSuccess?: () => void },
-  ): Promise<ImportedPlayer[] | null> =>
-    ctx.runBracketAction(
+  ): Promise<ImportedPlayer[] | null> => {
+    const gen = ctx.getContextGen();
+    const seq = ctx.nextParticipantsSeq();
+    return ctx.runBracketAction(
       async () => {
         const players: ImportedPlayer[] = await appBridge.sendMessage(method, payload);
+        if (gen !== ctx.getContextGen() || seq !== ctx.getParticipantsSeq()) {
+          return ctx.challongeParticipants.value;
+        }
         ctx.challongeParticipants.value = Array.isArray(players) ? players : [];
         if (options?.successMsg) ctx.notifySuccess(options.successMsg);
         options?.afterSuccess?.();
@@ -142,6 +207,7 @@ export function createChallongeBracketActions(ctx: ChallongeActionsContext) {
       },
       { loadingRef: ctx.loadingParticipants, setGlobalError: true, errorFallback },
     );
+  };
 
   const fetchChallongeParticipants = (slug: string) =>
     runChallongeParticipantsAction(

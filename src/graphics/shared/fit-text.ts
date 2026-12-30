@@ -9,7 +9,7 @@ export function fitText(
   maxSize: number,
   minSize = 1,
 ): void {
-  if (!container || !textElement) {
+  if (!container || !textElement || container.clientWidth <= 0 || container.clientHeight <= 0) {
     return;
   }
 

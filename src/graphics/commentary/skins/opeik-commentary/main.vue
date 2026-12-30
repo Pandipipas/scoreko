@@ -1,54 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { commentaryReplicant } from '@/bridge/replicants';
-import { fitText, isSamplePreviewMode } from '@/graphics/shared/fit-text';
-import { SAMPLE_COMMENTARY_DATA } from '@/shared/graphics';
-import type { Schemas } from '@/types';
+import { ref } from 'vue';
+import { useCommentaryOverlay, useFitText } from '@/graphics/shared';
 
-const defaultCommentary: Schemas.Commentary = {
-  leftCommentator: '',
-  leftCommentatorTwitter: '',
-  rightCommentator: '',
-  rightCommentatorTwitter: '',
-};
-
-const samplePreview = isSamplePreviewMode();
-
-const commentary = computed<Schemas.Commentary>(() =>
-  samplePreview ? SAMPLE_COMMENTARY_DATA : (commentaryReplicant?.data ?? defaultCommentary),
-);
-
-const formatTwitter = (handle?: string) => {
-  if (!handle) return '';
-  const trimmed = handle.trim();
-  if (!trimmed) return '';
-  return trimmed.startsWith('@') ? trimmed : `@${trimmed}`;
-};
-
-const hasAnyCommentator = computed(() =>
-  Boolean(commentary.value.leftCommentator?.trim() || commentary.value.rightCommentator?.trim()),
-);
-
-const leftCommentator = computed(() => {
-  const val = commentary.value.leftCommentator?.trim();
-  if (val) return val;
-  if (!hasAnyCommentator.value) return 'COMMENTATOR 1';
-  return '';
-});
-
-const rightCommentator = computed(() => {
-  const val = commentary.value.rightCommentator?.trim();
-  if (val) return val;
-  if (!hasAnyCommentator.value) return 'COMMENTATOR 2';
-  return '';
-});
-
-const leftCommentatorTwitter = computed(() =>
-  leftCommentator.value ? formatTwitter(commentary.value.leftCommentatorTwitter) : '',
-);
-const rightCommentatorTwitter = computed(() =>
-  rightCommentator.value ? formatTwitter(commentary.value.rightCommentatorTwitter) : '',
-);
+const { leftCommentator, rightCommentator, leftCommentatorTwitter, rightCommentatorTwitter } =
+  useCommentaryOverlay();
 
 const leftNameWrapperRef = ref<HTMLElement | null>(null);
 const leftNameTextRef = ref<HTMLElement | null>(null);
@@ -59,44 +14,41 @@ const leftTwitterTextRef = ref<HTMLElement | null>(null);
 const rightTwitterWrapperRef = ref<HTMLElement | null>(null);
 const rightTwitterTextRef = ref<HTMLElement | null>(null);
 
-const fitLeftName = () => fitText(leftNameWrapperRef.value, leftNameTextRef.value, 38, 14);
-const fitRightName = () => fitText(rightNameWrapperRef.value, rightNameTextRef.value, 38, 14);
-const fitLeftTwitter = () => fitText(leftTwitterWrapperRef.value, leftTwitterTextRef.value, 24, 12);
-const fitRightTwitter = () =>
-  fitText(rightTwitterWrapperRef.value, rightTwitterTextRef.value, 24, 12);
-
-const refitAll = () => {
-  fitLeftName();
-  fitRightName();
-  fitLeftTwitter();
-  fitRightTwitter();
-};
-
-const scheduleFit = (fn: () => void = refitAll) => {
-  void nextTick(() => fn());
-};
-
-let isUnmounted = false;
-
-onMounted(() => {
-  window.addEventListener('resize', refitAll);
-  scheduleFit();
-  void document.fonts?.ready.then(() => {
-    if (!isUnmounted) {
-      refitAll();
-    }
-  });
+const { fit } = useFitText({
+  leftName: {
+    container: leftNameWrapperRef,
+    text: leftNameTextRef,
+    maxSize: 38,
+    minSize: 14,
+    watchSources: [leftCommentator],
+  },
+  rightName: {
+    container: rightNameWrapperRef,
+    text: rightNameTextRef,
+    maxSize: 38,
+    minSize: 14,
+    watchSources: [rightCommentator],
+  },
+  leftTwitter: {
+    container: leftTwitterWrapperRef,
+    text: leftTwitterTextRef,
+    maxSize: 24,
+    minSize: 12,
+    watchSources: [leftCommentatorTwitter],
+  },
+  rightTwitter: {
+    container: rightTwitterWrapperRef,
+    text: rightTwitterTextRef,
+    maxSize: 24,
+    minSize: 12,
+    watchSources: [rightCommentatorTwitter],
+  },
 });
 
-onBeforeUnmount(() => {
-  isUnmounted = true;
-  window.removeEventListener('resize', refitAll);
-});
-
-watch(leftCommentator, () => scheduleFit(fitLeftName));
-watch(rightCommentator, () => scheduleFit(fitRightName));
-watch(leftCommentatorTwitter, () => scheduleFit(fitLeftTwitter));
-watch(rightCommentatorTwitter, () => scheduleFit(fitRightTwitter));
+const fitLeftName = () => fit('leftName');
+const fitRightName = () => fit('rightName');
+const fitLeftTwitter = () => fit('leftTwitter');
+const fitRightTwitter = () => fit('rightTwitter');
 </script>
 
 <template>
@@ -192,11 +144,8 @@ watch(rightCommentatorTwitter, () => scheduleFit(fitRightTwitter));
 @import '../../../shared/fonts/gilroy.css';
 @import '../../../shared/fonts/rounded-mplus.css';
 
-:global(:root) {
-  --font-mono: 'JetBrains Mono', 'Fira Code', 'Gilroy', monospace;
-}
-
 #commentary {
+  --font-mono: 'JetBrains Mono', 'Fira Code', 'Gilroy', monospace;
   position: fixed;
   bottom: 10%;
   left: 50%;
@@ -223,12 +172,13 @@ watch(rightCommentatorTwitter, () => scheduleFit(fitRightTwitter));
   top: 45px;
   height: 50px;
   width: 260px;
-  line-height: 50px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   font-family: 'Bebas Neue Bold', 'Rounded Mplus Bold', var(--font-mono, monospace), sans-serif;
   text-align: center;
   overflow: hidden;
   white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
 .twitter-text-wrapper {
@@ -236,12 +186,13 @@ watch(rightCommentatorTwitter, () => scheduleFit(fitRightTwitter));
   top: 0px;
   height: 40px;
   width: 260px;
-  line-height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   font-family: 'Bebas Neue Regular', 'Rounded Mplus Bold', var(--font-mono, monospace), sans-serif;
   text-align: center;
   overflow: hidden;
   white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
 #p1-name-text-wrapper {
@@ -262,8 +213,8 @@ watch(rightCommentatorTwitter, () => scheduleFit(fitRightTwitter));
 
 .fit-text-box {
   display: inline-block;
-  width: max-content;
   max-width: 100%;
+  line-height: 1.15;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -274,9 +225,7 @@ watch(rightCommentatorTwitter, () => scheduleFit(fitRightTwitter));
   font-size: inherit;
   white-space: nowrap;
   display: inline-block;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  vertical-align: top;
 }
 
 .twitter-text {
@@ -284,9 +233,7 @@ watch(rightCommentatorTwitter, () => scheduleFit(fitRightTwitter));
   font-size: inherit;
   white-space: nowrap;
   display: inline-block;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  vertical-align: top;
 }
 
 .text-fade-enter-active,

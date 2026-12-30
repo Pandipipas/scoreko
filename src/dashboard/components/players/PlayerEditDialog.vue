@@ -505,16 +505,46 @@ const submitPlayer = async (keepOpen = false) => {
   }
 };
 
-const closeDialog = () => {
-  emit('update:modelValue', false);
+const isConfirmingClose = ref(false);
+
+const requestClose = async () => {
+  if (!isDirty.value) {
+    emit('update:modelValue', false);
+    return;
+  }
+  if (isConfirmingClose.value) return;
+  isConfirmingClose.value = true;
+  try {
+    const ok = await confirmAction({
+      title: t('playerDialogUnsavedCloseTitle'),
+      message: t('playerDialogUnsavedCloseMsg'),
+      confirmLabel: t('playerDialogDiscardBtn'),
+      destructive: true,
+    });
+    if (ok) {
+      emit('update:modelValue', false);
+    }
+  } finally {
+    isConfirmingClose.value = false;
+  }
+};
+
+const handleDialogModelUpdate = (value: boolean) => {
+  if (value) {
+    emit('update:modelValue', true);
+    return;
+  }
+  void requestClose();
 };
 </script>
 
 <template>
   <QDialog
     :model-value="modelValue"
+    :persistent="isDirty"
     backdrop-filter="blur(5px) brightness(55%)"
-    @update:model-value="emit('update:modelValue', $event)"
+    @update:model-value="handleDialogModelUpdate"
+    @shake="requestClose"
   >
     <QCard
       class="players-dialog glass-panel card-accent-top"
@@ -657,7 +687,7 @@ const closeDialog = () => {
               <QTooltip>{{ form.startggId }}</QTooltip>
             </QBtn>
           </div>
-          <QBtn v-close-popup flat round dense icon="close" color="grey-4" />
+          <QBtn flat round dense icon="close" color="grey-4" @click="requestClose" />
         </div>
       </QCardSection>
 
@@ -805,6 +835,7 @@ const closeDialog = () => {
                     dense
                     color="primary"
                     clearable
+                    clear-value=""
                     class="desk-field"
                   />
                 </div>
@@ -1161,7 +1192,7 @@ const closeDialog = () => {
 
       <QCardActions class="dialog-footer row items-center justify-between">
         <div class="row items-center q-gutter-sm">
-          <QBtn flat no-caps :label="t('playersBtnCancel')" color="grey-5" @click="closeDialog" />
+          <QBtn flat no-caps :label="t('playersBtnCancel')" color="grey-5" @click="requestClose" />
           <span v-if="isDirty" class="app-chip app-chip--warning">
             <QIcon name="edit" size="12px" />
             <span>{{ t('playerDialogUnsavedChanges') }}</span>

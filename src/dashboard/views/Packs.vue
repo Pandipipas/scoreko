@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useHead } from '@unhead/vue';
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import type { PackCharacter, PackManifest, PackRegistryEntry, PackSortMode } from '@/types/packs';
 import { installedPacksRevision } from '@/bridge/characters';
@@ -10,6 +10,7 @@ import { t } from '../i18n';
 import { usePacksStore } from '../stores/packs';
 import { useScoreboardStore } from '../stores/scoreboard';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
+import { useDashboardUi } from '../composables/useDashboardUi';
 import { useNotify } from '../composables/useNotify';
 import PackCatalogSidebar from '../components/packs/PackCatalogSidebar.vue';
 import PackDetailPanel from '../components/packs/PackDetailPanel.vue';
@@ -23,12 +24,31 @@ const router = useRouter();
 const packRegistry = usePacksStore();
 const scoreboardStore = useScoreboardStore();
 const { confirmAction } = useConfirmDialog();
+const ux = useDashboardUi();
 const { notifySuccess, notifyError } = useNotify();
 
 const searchQuery = ref(typeof route.query.q === 'string' ? route.query.q : '');
 const filterTab = ref<'all' | 'installed' | 'available' | 'updates'>('all');
 const sortMode = ref<PackSortMode>('default');
 const selectedPackId = ref<string | null>(null);
+const tourAutoSelectedPack = ref(false);
+
+watch(
+  () => ux.activeTourStepId.value,
+  (stepId) => {
+    if (stepId === 'packs-detail') {
+      if (!selectedPackId.value && filteredPacks.value.length > 0) {
+        selectedPackId.value = filteredPacks.value[0]!.id;
+        tourAutoSelectedPack.value = true;
+      }
+      return;
+    }
+    if (tourAutoSelectedPack.value) {
+      selectedPackId.value = null;
+      tourAutoSelectedPack.value = false;
+    }
+  },
+);
 
 const selectedManifest = ref<PackManifest | null>(null);
 const remoteManifest = ref<PackManifest | null>(null);
@@ -256,11 +276,38 @@ const handleGoToScoreboard = () => {
   void router.push({ name: 'dashboard' });
 };
 
+let tourTimer: ReturnType<typeof setTimeout> | null = null;
+
+watch(
+  () => Boolean(packRegistry.registry),
+  (loaded) => {
+    if (tourTimer !== null) {
+      clearTimeout(tourTimer);
+      tourTimer = null;
+    }
+    if (!loaded || ux.hasCompletedTour('packs')) return;
+    void nextTick(() => {
+      tourTimer = setTimeout(() => {
+        tourTimer = null;
+        ux.maybeAutoStartTour('packs');
+      }, 350);
+    });
+  },
+  { immediate: true },
+);
+
 onMounted(() => {
   if (!packRegistry.registry) {
     void packRegistry.fetchRegistry();
   }
   void packRegistry.fetchStorageInfo();
+});
+
+onUnmounted(() => {
+  if (tourTimer !== null) {
+    clearTimeout(tourTimer);
+    tourTimer = null;
+  }
 });
 </script>
 
@@ -299,7 +346,10 @@ onMounted(() => {
       </div>
 
       <template v-else>
-        <QCard class="glass-panel card-accent-top command-bar q-mb-md dashboard-stagger-1">
+        <QCard
+          class="glass-panel card-accent-top command-bar q-mb-md dashboard-stagger-1"
+          data-tour="packs-command-bar"
+        >
           <div class="command-bar__inner">
             <div class="command-bar__summary">
               <div class="summary-chip">
@@ -370,7 +420,11 @@ onMounted(() => {
         </QCard>
 
         <div class="row q-col-gutter-lg">
-          <div class="col-12 col-md-5 list-column" :class="{ 'gt-sm': selectedPackId }">
+          <div
+            class="col-12 col-md-5 list-column"
+            :class="{ 'gt-sm': selectedPackId }"
+            data-tour="packs-catalog"
+          >
             <PackCatalogSidebar
               v-model:search-query="searchQuery"
               v-model:filter-tab="filterTab"
@@ -390,7 +444,11 @@ onMounted(() => {
             />
           </div>
 
-          <div class="col-12 col-md-7 detail-column" :class="{ 'gt-sm': !selectedPackId }">
+          <div
+            class="col-12 col-md-7 detail-column"
+            :class="{ 'gt-sm': !selectedPackId }"
+            data-tour="packs-detail"
+          >
             <QCard
               v-if="!selectedPack"
               class="glass-panel empty-detail-card flex flex-center dashboard-stagger-3"

@@ -114,10 +114,12 @@ const formatConflictDetails = (action: ShortcutAction): string => {
   return t('settingsShortcutConflictWith', { actions: names });
 };
 
-const stopRecording = () => {
+const stopRecording = (resumeBackend = true) => {
   if (!recordingAction.value) return;
   recordingAction.value = null;
-  void shortcutSettingsStore.setShortcutsPaused(false);
+  if (resumeBackend) {
+    void shortcutSettingsStore.setShortcutsPaused(false);
+  }
   if (typeof document !== 'undefined') {
     delete document.body.dataset.shortcutRecording;
     document.removeEventListener('mousedown', onDocumentMousedown);
@@ -147,7 +149,7 @@ const onRecordKeydown = (event: KeyboardEvent) => {
     return;
   }
   validationError.value = '';
-  stopRecording();
+  stopRecording(false);
   void shortcutSettingsStore.setShortcut(currentAction, shortcut);
 };
 

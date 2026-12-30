@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { computed, inject, ref, watch } from 'vue';
 import { CHARACTER_GAME_KEY } from '../../composables/useCharacterGame';
+import { useDashboardUi } from '../../composables/useDashboardUi';
 import { useNotify } from '../../composables/useNotify';
 import { usePlayerSide } from '../../composables/usePlayerSide';
+import { useTourDemoAssets } from '../../composables/useTourDemoAssets';
 import { t } from '../../i18n';
 import { useBracketStore } from '../../stores/bracket';
 import { useScoreboardStore } from '../../stores/scoreboard';
 import { useShortcutSettingsStore } from '../../stores/shortcut-settings';
 import { getFlagSvgUrl } from '../../util/flags';
 import { getSideMatchProgress, getBannerCountryCode } from '../../util/scoreboard-banner';
+import { TOUR_DEMO_SCOREBOARD } from '../../util/tour-demo-data';
 import challongeIcoUrl from '../../assets/challonge.ico';
 import startggSvgUrl from '../../assets/startgg.svg';
 import KeycapHint from '../common/KeycapHint.vue';
@@ -24,6 +27,8 @@ const props = defineProps<Props>();
 const bracketStore = useBracketStore();
 const scoreboardStore = useScoreboardStore();
 const shortcutSettingsStore = useShortcutSettingsStore();
+const ux = useDashboardUi();
+const demoAssets = useTourDemoAssets();
 const player = usePlayerSide(props.side);
 const { notifySuccess } = useNotify();
 
@@ -59,21 +64,59 @@ const {
   onRightCharacterBlur,
 } = inject(CHARACTER_GAME_KEY)!;
 
+const hasRealSideData = computed(() => {
+  const sb = scoreboardStore.scoreboard;
+  if (isLeft.value) {
+    return Boolean(
+      sb.leftPlayerId ||
+      sb.leftNameOverride ||
+      sb.leftTeamOverride ||
+      sb.leftCountryOverride ||
+      sb.leftCharacter ||
+      sb.leftScore > 0 ||
+      sb.leftBracketStatus,
+    );
+  }
+  return Boolean(
+    sb.rightPlayerId ||
+    sb.rightNameOverride ||
+    sb.rightTeamOverride ||
+    sb.rightCountryOverride ||
+    sb.rightCharacter ||
+    sb.rightScore > 0 ||
+    sb.rightBracketStatus,
+  );
+});
+
+const isTourDemo = computed(() => ux.activeTourId.value === 'dashboard' && !hasRealSideData.value);
+
 const characterOptions = computed(() =>
   isLeft.value ? leftCharacterOptions.value : rightCharacterOptions.value,
 );
 
 const characterInputValue = computed({
-  get: () => (isLeft.value ? leftCharacterInput.value : rightCharacterInput.value),
+  get: () => {
+    if (isTourDemo.value) {
+      return isLeft.value
+        ? demoAssets.leftCharacterLabel.value
+        : demoAssets.rightCharacterLabel.value;
+    }
+    return isLeft.value ? leftCharacterInput.value : rightCharacterInput.value;
+  },
   set: (v) => {
     if (isLeft.value) leftCharacterInput.value = v;
     else rightCharacterInput.value = v;
   },
 });
 
-const characterThumb = computed(() =>
-  isLeft.value ? leftCharacterThumb.value : rightCharacterThumb.value,
-);
+const characterThumb = computed(() => {
+  if (isTourDemo.value) {
+    return isLeft.value
+      ? demoAssets.leftCharacterThumb.value
+      : demoAssets.rightCharacterThumb.value;
+  }
+  return isLeft.value ? leftCharacterThumb.value : rightCharacterThumb.value;
+});
 
 const portraitError = ref(false);
 watch(characterThumb, () => {
@@ -100,16 +143,27 @@ const character = computed({
 
 const sideLabel = computed(() => t(isLeft.value ? 'scoreboardLeft' : 'scoreboardRight'));
 
-const score = computed(() =>
-  isLeft.value ? scoreboardStore.scoreboard.leftScore : scoreboardStore.scoreboard.rightScore,
-);
+const score = computed(() => {
+  if (isTourDemo.value) {
+    return isLeft.value ? TOUR_DEMO_SCOREBOARD.leftScore : TOUR_DEMO_SCOREBOARD.rightScore;
+  }
+  return isLeft.value
+    ? scoreboardStore.scoreboard.leftScore
+    : scoreboardStore.scoreboard.rightScore;
+});
 
-const opponentScore = computed(() =>
-  isLeft.value ? scoreboardStore.scoreboard.rightScore : scoreboardStore.scoreboard.leftScore,
-);
+const opponentScore = computed(() => {
+  if (isTourDemo.value) {
+    return isLeft.value ? TOUR_DEMO_SCOREBOARD.rightScore : TOUR_DEMO_SCOREBOARD.leftScore;
+  }
+  return isLeft.value
+    ? scoreboardStore.scoreboard.rightScore
+    : scoreboardStore.scoreboard.leftScore;
+});
 
 const showFormatProgress = computed(
   () =>
+    isTourDemo.value ||
     bracketStore.attached.provider !== null ||
     bracketStore.activeMatch !== null ||
     bracketStore.matchFormatPreference !== 'auto',
@@ -119,19 +173,20 @@ const matchProgress = computed(() =>
   getSideMatchProgress(
     score.value,
     opponentScore.value,
-    showFormatProgress.value ? bracketStore.activeMatchFormat.targetWins : 0,
+    isTourDemo.value
+      ? TOUR_DEMO_SCOREBOARD.targetWins
+      : showFormatProgress.value
+        ? bracketStore.activeMatchFormat.targetWins
+        : 0,
   ),
 );
 
-const bracketStatus = computed(() => {
-  const raw = isLeft.value
-    ? scoreboardStore.scoreboard.leftBracketStatus
-    : scoreboardStore.scoreboard.rightBracketStatus;
-  return raw === 'W' || raw === 'L' ? raw : '';
-});
-
 const resolvedCountryCode = computed(() =>
-  getBannerCountryCode(player.countryOverride.value, player.selectedPlayer.value?.country),
+  isTourDemo.value
+    ? isLeft.value
+      ? TOUR_DEMO_SCOREBOARD.leftCountry
+      : TOUR_DEMO_SCOREBOARD.rightCountry
+    : getBannerCountryCode(player.countryOverride.value, player.selectedPlayer.value?.country),
 );
 
 const selectedFlagUrl = computed(() =>
@@ -142,28 +197,31 @@ const hasUnsavedLocalChanges = computed(
   () => player.showsNameSave.value || player.teamChanged.value || player.countryChanged.value,
 );
 
-const hasSideData = computed(() => {
-  const sb = scoreboardStore.scoreboard;
-  if (isLeft.value) {
-    return Boolean(
-      sb.leftPlayerId ||
-      sb.leftNameOverride ||
-      sb.leftTeamOverride ||
-      sb.leftCountryOverride ||
-      sb.leftCharacter ||
-      sb.leftScore > 0 ||
-      sb.leftBracketStatus,
-    );
-  }
-  return Boolean(
-    sb.rightPlayerId ||
-    sb.rightNameOverride ||
-    sb.rightTeamOverride ||
-    sb.rightCountryOverride ||
-    sb.rightCharacter ||
-    sb.rightScore > 0 ||
-    sb.rightBracketStatus,
-  );
+const hasSideData = computed(() => hasRealSideData.value);
+
+const displayedPlayerModel = computed(() => {
+  if (!isTourDemo.value) return player.playerId.value;
+  return isLeft.value ? TOUR_DEMO_SCOREBOARD.leftPlayer : TOUR_DEMO_SCOREBOARD.rightPlayer;
+});
+
+const displayedCharacterModel = computed(() => {
+  if (!isTourDemo.value) return character.value;
+  return isLeft.value ? demoAssets.leftCharacterLabel.value : demoAssets.rightCharacterLabel.value;
+});
+
+const displayedPlayerInput = computed(() => {
+  if (!isTourDemo.value) return player.inputValue.value;
+  return isLeft.value ? TOUR_DEMO_SCOREBOARD.leftPlayer : TOUR_DEMO_SCOREBOARD.rightPlayer;
+});
+
+const displayedTeam = computed(() => {
+  if (!isTourDemo.value) return player.teamOverride.value;
+  return isLeft.value ? TOUR_DEMO_SCOREBOARD.leftTeam : TOUR_DEMO_SCOREBOARD.rightTeam;
+});
+
+const displayedCountry = computed(() => {
+  if (!isTourDemo.value) return player.countryOverride.value;
+  return isLeft.value ? TOUR_DEMO_SCOREBOARD.leftCountry : TOUR_DEMO_SCOREBOARD.rightCountry;
 });
 
 const adjustScore = (delta: number) => {
@@ -196,20 +254,6 @@ const handleSaveLocalChanges = () => {
       <div class="player-deck__identity">
         <span class="player-deck__slot-badge">{{ slotTag }}</span>
         <span class="player-deck__title">{{ sideLabel }}</span>
-        <button
-          v-if="bracketStatus"
-          type="button"
-          class="player-deck__bracket-badge"
-          :class="bracketStatus === 'W' ? 'is-winners' : 'is-losers'"
-          @click="scoreboardStore.setGrandFinalsAdvantage(side)"
-        >
-          {{ bracketStatus }}
-          <QTooltip class="glass-tooltip" anchor="top middle" self="bottom middle" :offset="[0, 6]">
-            {{
-              bracketStatus === 'W' ? t('bannerWinnersBadgeTooltip') : t('bannerLosersBadgeTooltip')
-            }}
-          </QTooltip>
-        </button>
       </div>
 
       <QBtn
@@ -232,8 +276,8 @@ const handleSaveLocalChanges = () => {
 
     <div class="player-deck__fields">
       <QSelect
-        v-model="player.playerId.value"
-        v-model:input-value="player.inputValue.value"
+        :model-value="displayedPlayerModel"
+        :input-value="displayedPlayerInput"
         :options="player.playerOptions.value"
         :label="t('scoreboardLabelPlayer')"
         outlined
@@ -245,12 +289,15 @@ const handleSaveLocalChanges = () => {
         hide-selected
         fill-input
         options-dense
+        :virtual-scroll-item-size="32"
+        :virtual-scroll-slice-size="20"
         color="primary"
         popup-content-class="glass-panel glass-dropdown"
         class="desk-field"
         @filter="player.onFilter"
         @focus="player.onFocus"
         @blur="player.onBlur"
+        @update:input-value="player.inputValue.value = $event"
         @update:model-value="player.onSelect"
       >
         <template #prepend>
@@ -272,6 +319,7 @@ const handleSaveLocalChanges = () => {
                   :class="{
                     'player-deck__tournament-pill--active': scope.opt.isInActiveTournament,
                   }"
+                  :title="t('playersParticipatingIn', { tournament: scope.opt.tournamentName })"
                 >
                   <img
                     v-if="scope.opt.source === 'startgg'"
@@ -287,9 +335,6 @@ const handleSaveLocalChanges = () => {
                   />
                   <QIcon v-else name="emoji_events" size="11px" />
                   <span class="player-deck__tournament-name">{{ scope.opt.tournamentName }}</span>
-                  <QTooltip class="glass-tooltip">
-                    {{ t('playersParticipatingIn', { tournament: scope.opt.tournamentName }) }}
-                  </QTooltip>
                 </span>
               </QItemLabel>
             </QItemSection>
@@ -299,7 +344,7 @@ const handleSaveLocalChanges = () => {
 
       <div class="player-deck__meta-row">
         <QInput
-          v-model="player.teamOverride.value"
+          :model-value="displayedTeam"
           :label="t('scoreboardLabelTeam')"
           :placeholder="t('scoreboardTeamHint')"
           outlined
@@ -307,6 +352,7 @@ const handleSaveLocalChanges = () => {
           debounce="300"
           color="primary"
           class="desk-field"
+          @update:model-value="player.teamOverride.value = String($event ?? '')"
         >
           <template #prepend>
             <QIcon name="groups" size="17px" />
@@ -314,8 +360,8 @@ const handleSaveLocalChanges = () => {
         </QInput>
 
         <QSelect
-          v-model="player.countryOverride.value"
-          v-model:input-value="player.countryInput.value"
+          :model-value="displayedCountry"
+          :input-value="player.countryInput.value"
           :options="player.filteredCountryOptions.value"
           option-value="value"
           option-label="label"
@@ -335,6 +381,8 @@ const handleSaveLocalChanges = () => {
           @filter="player.onCountryFilter"
           @focus="player.onCountryFocus"
           @blur="player.onCountryBlur"
+          @update:input-value="player.countryInput.value = $event"
+          @update:model-value="player.countryOverride.value = String($event ?? '')"
         >
           <template #prepend>
             <img
@@ -388,8 +436,8 @@ const handleSaveLocalChanges = () => {
         </div>
 
         <QSelect
-          v-model="character"
-          v-model:input-value="characterInputValue"
+          :model-value="displayedCharacterModel"
+          :input-value="characterInputValue"
           :options="characterOptions"
           option-value="value"
           option-label="label"
@@ -406,10 +454,12 @@ const handleSaveLocalChanges = () => {
           color="primary"
           popup-content-class="glass-panel glass-dropdown"
           class="desk-field player-deck__character-select"
-          :disable="!scoreboardStore.scoreboard.game"
+          :disable="!scoreboardStore.scoreboard.game && !isTourDemo"
           @filter="onCharacterFilter"
           @focus="onCharacterFocus"
           @blur="onCharacterBlur"
+          @update:input-value="characterInputValue = $event"
+          @update:model-value="character = String($event ?? '')"
         >
           <template #before-options>
             <div class="text-caption text-grey-5 q-pa-sm text-center">
@@ -499,7 +549,7 @@ const handleSaveLocalChanges = () => {
         @click="adjustScore(1)"
       >
         <div class="score-dock__btn-inner">
-          <QIcon name="add" size="22px" />
+          <QIcon name="add" size="20px" />
           <KeycapHint :keys="incrementShortcut" tone="light" />
         </div>
         <QTooltip class="glass-tooltip" anchor="top middle" self="bottom middle" :offset="[0, 8]">
@@ -521,6 +571,26 @@ const handleSaveLocalChanges = () => {
 
   &--right {
     --side-accent: var(--banner-accent-right, #38bdf8);
+
+    .player-deck__header,
+    .player-deck__identity,
+    .player-deck__character-row {
+      flex-direction: row-reverse;
+    }
+
+    .player-deck__title {
+      text-align: right;
+    }
+
+    .player-deck__meta-row {
+      > :first-child {
+        order: 2;
+      }
+
+      > :last-child {
+        order: 1;
+      }
+    }
   }
 }
 
@@ -562,40 +632,6 @@ const handleSaveLocalChanges = () => {
   letter-spacing: 0.01em;
 }
 
-.player-deck__bracket-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 20px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 4px;
-  font-size: 0.65rem;
-  font-weight: 800;
-  cursor: pointer;
-  border: 1px solid transparent;
-  transition:
-    transform 0.15s ease,
-    filter 0.15s ease;
-
-  &:hover {
-    transform: translateY(-1px);
-    filter: brightness(1.12);
-  }
-
-  &.is-winners {
-    background: rgba(76, 175, 80, 0.22);
-    color: #81c784;
-    border-color: rgba(76, 175, 80, 0.5);
-  }
-
-  &.is-losers {
-    background: rgba(255, 193, 7, 0.18);
-    color: #ffd54f;
-    border-color: rgba(255, 193, 7, 0.45);
-  }
-}
-
 .player-deck__clear-btn {
   opacity: 0.65;
 
@@ -613,7 +649,7 @@ const handleSaveLocalChanges = () => {
 
 .player-deck__meta-row {
   display: grid;
-  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -693,7 +729,7 @@ const handleSaveLocalChanges = () => {
 
 .player-deck__score-dock {
   display: grid;
-  grid-template-columns: 56px minmax(0, 1fr) 76px;
+  grid-template-columns: 72px minmax(0, 1fr) 72px;
   align-items: center;
   gap: 10px;
   padding: 8px;
@@ -892,8 +928,13 @@ const handleSaveLocalChanges = () => {
 }
 
 @media (max-width: 520px) {
-  .player-deck__meta-row {
+  .player-deck .player-deck__meta-row {
     grid-template-columns: 1fr;
+
+    > :first-child,
+    > :last-child {
+      order: 0;
+    }
   }
 }
 </style>

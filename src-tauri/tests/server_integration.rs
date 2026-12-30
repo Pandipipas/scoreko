@@ -366,6 +366,10 @@ async fn packs_rpc_lifecycle_and_asset_server_work_end_to_end() {
             get(|| async { b"sf6-header-bytes".to_vec() }),
         )
         .route(
+            "/Pandipipas/scoreko-packs/raw/branch/main/sf6/ingame.webp",
+            get(|| async { b"sf6-ingame-bytes".to_vec() }),
+        )
+        .route(
             "/Pandipipas/scoreko-packs/raw/branch/main/sf6/characters/ryu.webp",
             get(move || {
                 let b = m_ryu.clone();
@@ -459,6 +463,22 @@ async fn packs_rpc_lifecycle_and_asset_server_work_end_to_end() {
     );
     let img_body = to_bytes(img_res.into_body(), usize::MAX).await.unwrap();
     assert_eq!(&img_body[..], &ryu_bytes[..]);
+
+    let ingame_req = Request::builder()
+        .uri("/packs/sf6/ingame.webp")
+        .body(Body::empty())
+        .unwrap();
+    let ingame_res = app.clone().oneshot(ingame_req).await.unwrap();
+    assert_eq!(ingame_res.status(), StatusCode::OK);
+    let ingame_body = to_bytes(ingame_res.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(&ingame_body[..], b"sf6-ingame-bytes");
+
+    let missing_root_img_req = Request::builder()
+        .uri("/packs/sf6/missing-banner.webp")
+        .body(Body::empty())
+        .unwrap();
+    let missing_root_img_res = app.clone().oneshot(missing_root_img_req).await.unwrap();
+    assert_eq!(missing_root_img_res.status(), StatusCode::NOT_FOUND);
 
     let missing_char_req = Request::builder()
         .uri("/packs/sf6/characters/ken.webp")
@@ -924,16 +944,10 @@ async fn startgg_rpc_and_oauth_lifecycle_works_end_to_end() {
     assert_eq!(sets_arr.len(), 1);
     assert_eq!(sets_arr[0].get("id"), Some(&json!("801")));
     assert_eq!(sets_arr[0].get("state"), Some(&json!("in_progress")));
-    assert_eq!(
-        state
-            .replicants
-            .get("startggParticipantEntrantMap")
-            .unwrap(),
-        json!({
-            "101": "901",
-            "102": "902"
-        })
-    );
+    assert!(state
+        .replicants
+        .get("startggParticipantEntrantMap")
+        .is_none());
 
     let report_res = call_rpc(
         &app,
@@ -1582,6 +1596,45 @@ async fn updater_routes_and_lifecycle_work() {
     let state_val: Value = serde_json::from_slice(&body_bytes).unwrap();
     assert_eq!(state_val["state"], "idle");
 
+    state.update_service.set_downloading(42.0, 420, 1000);
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/updater/choice")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({ "choice": "hide" }).to_string()))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    let req = Request::builder()
+        .method("GET")
+        .uri("/api/updater/state")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let body_bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let state_val: Value = serde_json::from_slice(&body_bytes).unwrap();
+    assert_eq!(state_val["state"], "downloading");
+
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/updater/choice")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({ "choice": "later" }).to_string()))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    let req = Request::builder()
+        .method("GET")
+        .uri("/api/updater/state")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let body_bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let state_val: Value = serde_json::from_slice(&body_bytes).unwrap();
+    assert_eq!(state_val["state"], "idle");
+
     state
         .update_service
         .set_changelog(scoreko_lib::updater::PendingChangelog {
@@ -2123,5 +2176,350 @@ async fn challonge_fetch_players_auto_enriches_exact_startgg_matches() {
 
     challonge_handle.abort();
     startgg_handle.abort();
+    let _ = std::fs::remove_dir_all(&temp_root);
+}
+
+#[tokio::test]
+async fn startgg_oauth_clears_request_cache_and_keeps_token_on_save_error() {
+    use scoreko_lib::startgg::api::StartggApiClient;
+    use scoreko_lib::startgg::service::StartggService;
+    use std::time::Duration;
+    use url::Url;
+
+    let mock_startgg = Router::new()
+        .route(
+            "/oauth/startgg/client-id",
+            get(|| async { Json(json!({ "clientId": "proxy_client_123" })) }),
+        )
+        .route(
+            "/oauth/startgg/token",
+            post(|Json(body): Json<Value>| async move {
+                let code = body.get("code").and_then(Value::as_str).unwrap_or("");
+                Json(json!({ "access_token": format!("tok_{}", code) }))
+            }),
+        )
+        .route(
+            "/gql/alpha",
+            post(
+                |headers: axum::http::HeaderMap, Json(_body): Json<Value>| async move {
+                    let auth = headers
+                        .get(axum::http::header::AUTHORIZATION)
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("");
+                    let slug = if auth.contains("tok_account_b") {
+                        "tournament/account-b"
+                    } else {
+                        "tournament/account-a"
+                    };
+                    Json(json!({
+                        "data": {
+                            "currentUser": {
+                                "tournaments": {
+                                    "nodes": [
+                                        {
+                                            "id": 1,
+                                            "name": slug,
+                                            "slug": slug,
+                                            "startAt": 1700000000,
+                                            "endAt": 1700003600
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }))
+                },
+            ),
+        );
+
+    let mock_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mock_addr = mock_listener.local_addr().unwrap();
+    let mock_handle = tokio::spawn(async move {
+        let _ = axum::serve(mock_listener, mock_startgg).await;
+    });
+    let mock_base = format!("http://{}", mock_addr);
+
+    // 1) Switching start.gg accounts via OAuth clears the startgg: request cache
+    let (mut state, temp_root) = create_test_state("startgg_oauth_cache");
+    let api_client = StartggApiClient::new()
+        .with_endpoint(format!("{}/gql/alpha", mock_base))
+        .with_backoff_scale(0.01);
+    state.startgg_service = Arc::new(
+        StartggService::new(
+            state.replicants.clone(),
+            state.bundle_config.clone(),
+            state.token_store.clone(),
+            state.startgg_oauth.clone(),
+        )
+        .with_api_client(api_client)
+        .with_proxy_base_url(mock_base.clone()),
+    );
+    let app = build_router(state.clone());
+
+    let complete_oauth = |app: Router, code: String| async move {
+        let create_sess = call_rpc(&app, "startgg:createOAuthSession", json!({})).await;
+        assert!(create_sess.ok);
+        let sess_data = create_sess.data.unwrap();
+        let session_id = sess_data
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .unwrap()
+            .to_string();
+        let auth_url = sess_data.get("authUrl").and_then(Value::as_str).unwrap();
+        let state_param = Url::parse(auth_url)
+            .unwrap()
+            .query_pairs()
+            .find(|(k, _)| k == "state")
+            .map(|(_, v)| v.to_string())
+            .unwrap();
+
+        let cb_req = Request::builder()
+            .uri(format!(
+                "/startgg/callback?state={}&code={}",
+                state_param, code
+            ))
+            .body(Body::empty())
+            .unwrap();
+        let cb_res = app.clone().oneshot(cb_req).await.unwrap();
+        assert_eq!(cb_res.status(), StatusCode::OK);
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        session_id
+    };
+
+    let sess_a = complete_oauth(app.clone(), "account_a".to_string()).await;
+    let status_a = call_rpc(
+        &app,
+        "startgg:getOAuthSessionStatus",
+        json!({ "sessionId": sess_a }),
+    )
+    .await;
+    assert!(status_a.ok);
+    assert_eq!(
+        status_a.data.as_ref().and_then(|d| d.get("status")),
+        Some(&json!("completed"))
+    );
+
+    let tourneys_a = call_rpc(&app, "startgg:fetchRecentTournaments", json!({})).await;
+    assert!(tourneys_a.ok);
+    assert_eq!(
+        tourneys_a.data.unwrap()[0].get("slug"),
+        Some(&json!("tournament/account-a"))
+    );
+
+    let sess_b = complete_oauth(app.clone(), "account_b".to_string()).await;
+    let status_b = call_rpc(
+        &app,
+        "startgg:getOAuthSessionStatus",
+        json!({ "sessionId": sess_b }),
+    )
+    .await;
+    assert!(status_b.ok);
+    assert_eq!(
+        status_b.data.as_ref().and_then(|d| d.get("status")),
+        Some(&json!("completed"))
+    );
+
+    let tourneys_b = call_rpc(&app, "startgg:fetchRecentTournaments", json!({})).await;
+    assert!(tourneys_b.ok);
+    assert_eq!(
+        tourneys_b.data.unwrap()[0].get("slug"),
+        Some(&json!("tournament/account-b"))
+    );
+
+    // 2) If TokenStore::set_token fails, the token stays in the OAuth session and retries don't falsely succeed
+    let (mut fail_state, fail_root) = create_test_state("startgg_oauth_save_fail");
+    let key_path = fail_state.paths.encryption_key_path.clone();
+    std::fs::create_dir_all(key_path.parent().unwrap()).unwrap();
+    std::fs::write(&key_path, "corrupt-not-hex").unwrap();
+
+    let fail_api = StartggApiClient::new()
+        .with_endpoint(format!("{}/gql/alpha", mock_base))
+        .with_backoff_scale(0.01);
+    fail_state.startgg_service = Arc::new(
+        StartggService::new(
+            fail_state.replicants.clone(),
+            fail_state.bundle_config.clone(),
+            fail_state.token_store.clone(),
+            fail_state.startgg_oauth.clone(),
+        )
+        .with_api_client(fail_api)
+        .with_proxy_base_url(mock_base),
+    );
+    let fail_app = build_router(fail_state.clone());
+
+    let sess_fail = complete_oauth(fail_app.clone(), "retry_me".to_string()).await;
+    let first_poll = call_rpc(
+        &fail_app,
+        "startgg:getOAuthSessionStatus",
+        json!({ "sessionId": sess_fail }),
+    )
+    .await;
+    assert!(!first_poll.ok);
+    assert!(fail_state.token_store.get_token("startgg").is_none());
+
+    let second_poll = call_rpc(
+        &fail_app,
+        "startgg:getOAuthSessionStatus",
+        json!({ "sessionId": sess_fail }),
+    )
+    .await;
+    assert!(!second_poll.ok);
+    assert!(fail_state.token_store.get_token("startgg").is_none());
+
+    // once the key file issue is resolved, polling again saves the retained token
+    std::fs::remove_file(&key_path).unwrap();
+    let third_poll = call_rpc(
+        &fail_app,
+        "startgg:getOAuthSessionStatus",
+        json!({ "sessionId": sess_fail }),
+    )
+    .await;
+    assert!(third_poll.ok);
+    assert_eq!(
+        third_poll.data.as_ref().and_then(|d| d.get("status")),
+        Some(&json!("completed"))
+    );
+    assert_eq!(
+        fail_state.token_store.get_token("startgg").as_deref(),
+        Some("tok_retry_me")
+    );
+
+    mock_handle.abort();
+    let _ = std::fs::remove_dir_all(&temp_root);
+    let _ = std::fs::remove_dir_all(&fail_root);
+}
+
+#[tokio::test]
+async fn ws_sync_blocks_sensitive_replicants_broadcasts_updates_and_handles_ping_pong() {
+    use futures_util::{SinkExt, StreamExt};
+    use std::time::Duration;
+    use tokio_tungstenite::connect_async;
+    use tokio_tungstenite::tungstenite::Message;
+
+    let (state, temp_root) = create_test_state("ws_sync");
+    state
+        .token_store
+        .set_token("startgg", "super_secret_token")
+        .unwrap();
+
+    let addr = spawn_server(state.clone()).await.unwrap();
+    let ws_url = format!("ws://{}/ws", addr);
+
+    let (mut ws1, _) = connect_async(&ws_url).await.unwrap();
+    let (mut ws2, _) = connect_async(&ws_url).await.unwrap();
+
+    async fn next_json(
+        ws: &mut tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        >,
+    ) -> Value {
+        let msg = tokio::time::timeout(Duration::from_secs(3), ws.next())
+            .await
+            .expect("timed out waiting for WS message")
+            .expect("WS stream ended")
+            .expect("WS frame error");
+        match msg {
+            Message::Text(text) => serde_json::from_str::<Value>(text.as_str()).unwrap(),
+            other => panic!("expected text frame, got {:?}", other),
+        }
+    }
+
+    let init1 = next_json(&mut ws1).await;
+    let init2 = next_json(&mut ws2).await;
+    for init in [&init1, &init2] {
+        assert_eq!(init.get("type"), Some(&json!("init")));
+        let reps = init.get("replicants").and_then(Value::as_object).unwrap();
+        assert!(reps.contains_key("scoreboard"));
+        assert!(!reps.contains_key("integration_tokens"));
+    }
+
+    ws1.send(Message::Text(
+        json!({ "type": "replicant:get", "name": "integration_tokens" })
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+    let get_err = next_json(&mut ws1).await;
+    assert_eq!(get_err.get("type"), Some(&json!("error")));
+    assert_eq!(
+        get_err.get("error"),
+        Some(&json!("Forbidden: Replicant access denied"))
+    );
+
+    ws1.send(Message::Text(
+        json!({ "type": "replicant:set", "name": "packsConfig", "value": {} })
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+    let set_err = next_json(&mut ws1).await;
+    assert_eq!(set_err.get("type"), Some(&json!("error")));
+    assert_eq!(
+        set_err.get("error"),
+        Some(&json!("Forbidden: Replicant cannot be modified externally"))
+    );
+
+    ws1.send(Message::Text(
+        json!({ "type": "replicant:reset", "name": "integration_tokens" })
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+    let reset_err = next_json(&mut ws1).await;
+    assert_eq!(reset_err.get("type"), Some(&json!("error")));
+    assert_eq!(
+        reset_err.get("error"),
+        Some(&json!("Forbidden: Replicant cannot be modified externally"))
+    );
+
+    let mut scoreboard = state.replicants.get("scoreboard").unwrap();
+    scoreboard
+        .as_object_mut()
+        .unwrap()
+        .insert("leftScore".to_string(), json!(3));
+    ws1.send(Message::Text(
+        json!({ "type": "replicant:set", "name": "scoreboard", "value": scoreboard })
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+
+    let update_on_ws2 = next_json(&mut ws2).await;
+    assert_eq!(update_on_ws2.get("type"), Some(&json!("replicant:update")));
+    assert_eq!(update_on_ws2.get("name"), Some(&json!("scoreboard")));
+    assert_eq!(
+        update_on_ws2.get("value").and_then(|v| v.get("leftScore")),
+        Some(&json!(3))
+    );
+    assert_eq!(
+        state.replicants.get("scoreboard").unwrap().get("leftScore"),
+        Some(&json!(3))
+    );
+
+    // drain ws1's own broadcast before checking ping/pong
+    let _ = next_json(&mut ws1).await;
+
+    ws1.send(Message::Text(json!({ "type": "ping" }).to_string().into()))
+        .await
+        .unwrap();
+    let pong_json = next_json(&mut ws1).await;
+    assert_eq!(pong_json, json!({ "type": "pong" }));
+
+    ws1.send(Message::Ping(b"hb".to_vec().into()))
+        .await
+        .unwrap();
+    let pong_frame = tokio::time::timeout(Duration::from_secs(3), ws1.next())
+        .await
+        .expect("timed out waiting for WS pong frame")
+        .expect("WS stream ended")
+        .expect("WS frame error");
+    assert_eq!(pong_frame, Message::Pong(b"hb".to_vec().into()));
+
+    let _ = ws1.close(None).await;
+    let _ = ws2.close(None).await;
     let _ = std::fs::remove_dir_all(&temp_root);
 }

@@ -698,12 +698,40 @@ pub fn parse_recent_tournaments(payload: &Value) -> Vec<RecentTournament> {
             return;
         }
 
+        let timestamps = attributes
+            .get("timestamps")
+            .and_then(Value::as_object)
+            .unwrap_or(attributes);
+
+        let start_at = parse_timestamp_prop(
+            attributes,
+            &[
+                "started_at",
+                "start_at",
+                "starts_at",
+                "created_at",
+                "startAt",
+            ],
+        )
+        .or_else(|| {
+            parse_timestamp_prop(
+                timestamps,
+                &["started_at", "starts_at", "start_at", "created_at"],
+            )
+        });
+
+        let end_at =
+            parse_timestamp_prop(attributes, &["completed_at", "end_at", "ended_at", "endAt"])
+                .or_else(|| {
+                    parse_timestamp_prop(timestamps, &["completed_at", "ended_at", "end_at"])
+                });
+
         rows.push(RecentTournament {
             id: GraphqlId::String(id),
             name,
             slug,
-            start_at: json_i64(attributes, &["start_at", "started_at", "startAt"]),
-            end_at: json_i64(attributes, &["completed_at", "end_at", "ended_at", "endAt"]),
+            start_at,
+            end_at,
         });
     };
 
@@ -1748,53 +1776,6 @@ pub fn parse_history_participants(
     order.into_iter().filter_map(|id| map.remove(&id)).collect()
 }
 
-pub fn parse_match_completed_timestamps(payload: &Value) -> HashMap<String, i64> {
-    let mut out = HashMap::new();
-    let mut collect = |candidate: &Map<String, Value>| {
-        let attributes = candidate
-            .get("attributes")
-            .and_then(Value::as_object)
-            .unwrap_or(candidate);
-        let id = coalesce_string(&[(candidate, "id"), (attributes, "id")]);
-        if id.is_empty() {
-            return;
-        }
-        let timestamps = attributes
-            .get("timestamps")
-            .and_then(Value::as_object)
-            .unwrap_or(attributes);
-        if let Some(ts) = parse_timestamp_prop(attributes, &["completed_at", "updated_at"])
-            .or_else(|| parse_timestamp_prop(timestamps, &["completed_at", "updated_at"]))
-        {
-            out.insert(id, ts);
-        }
-    };
-
-    if let Some(arr) = payload.as_array() {
-        for row in arr {
-            if let Some(wrapper) = row.as_object() {
-                let m = wrapper
-                    .get("match")
-                    .and_then(Value::as_object)
-                    .unwrap_or(wrapper);
-                collect(m);
-            }
-        }
-    } else if let Some(data_arr) = payload
-        .as_object()
-        .and_then(|p| p.get("data"))
-        .and_then(Value::as_array)
-    {
-        for row in data_arr {
-            if let Some(obj) = row.as_object() {
-                collect(obj);
-            }
-        }
-    }
-
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1893,6 +1874,91 @@ mod tests {
         let parsed = parse_recent_tournaments(&payload);
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].slug, "myorg-org_cup");
+    }
+
+    #[test]
+    fn parse_recent_tournaments_parses_v1_and_v2_iso_timestamps() {
+        let v1_payload = json!([
+            {
+                "tournament": {
+                    "id": 1,
+                    "name": "Started Cup",
+                    "url": "started_cup",
+                    "started_at": "2026-11-15T18:00:00Z",
+                    "completed_at": "2026-11-15T22:00:00Z"
+                }
+            },
+            {
+                "tournament": {
+                    "id": 2,
+                    "name": "Pending Cup",
+                    "url": "pending_cup",
+                    "started_at": null,
+                    "created_at": "2026-12-01T10:30:00-05:00"
+                }
+            }
+        ]);
+        let v1_parsed = parse_recent_tournaments(&v1_payload);
+        assert_eq!(v1_parsed.len(), 2);
+        assert_eq!(
+            v1_parsed[0].start_at,
+            Some(
+                chrono::DateTime::parse_from_rfc3339("2026-11-15T18:00:00Z")
+                    .unwrap()
+                    .timestamp()
+            )
+        );
+        assert_eq!(
+            v1_parsed[0].end_at,
+            Some(
+                chrono::DateTime::parse_from_rfc3339("2026-11-15T22:00:00Z")
+                    .unwrap()
+                    .timestamp()
+            )
+        );
+        assert_eq!(
+            v1_parsed[1].start_at,
+            Some(
+                chrono::DateTime::parse_from_rfc3339("2026-12-01T10:30:00-05:00")
+                    .unwrap()
+                    .timestamp()
+            )
+        );
+
+        let v2_payload = json!({
+            "data": [
+                {
+                    "id": "3",
+                    "type": "tournament",
+                    "attributes": {
+                        "name": "V2 Cup",
+                        "url": "v2_cup",
+                        "timestamps": {
+                            "starts_at": "2026-12-20T15:00:00Z",
+                            "completed_at": "2026-12-20T19:00:00Z"
+                        }
+                    }
+                }
+            ]
+        });
+        let v2_parsed = parse_recent_tournaments(&v2_payload);
+        assert_eq!(v2_parsed.len(), 1);
+        assert_eq!(
+            v2_parsed[0].start_at,
+            Some(
+                chrono::DateTime::parse_from_rfc3339("2026-12-20T15:00:00Z")
+                    .unwrap()
+                    .timestamp()
+            )
+        );
+        assert_eq!(
+            v2_parsed[0].end_at,
+            Some(
+                chrono::DateTime::parse_from_rfc3339("2026-12-20T19:00:00Z")
+                    .unwrap()
+                    .timestamp()
+            )
+        );
     }
 
     #[test]
