@@ -70,14 +70,6 @@
       setView('downloading');
       setPollInterval(200);
     }
-
-    if (choice === 'dismiss' || choice === 'later' || choice === 'close-error') {
-      try {
-        window.close();
-      } catch {
-        // ignore close failures in browser preview
-      }
-    }
   }
 
   document.getElementById('btn-download').addEventListener('click', () => sendChoice('download'));
