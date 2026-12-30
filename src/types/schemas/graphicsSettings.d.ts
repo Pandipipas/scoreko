@@ -9,6 +9,6 @@
 export interface GraphicsSettings {
 	scoreboardSkin: string;
 	commentarySkin: string;
-	locale: 'en' | 'es';
+	locale: 'auto' | 'en' | 'es';
 	defaultCountry: string;
 };

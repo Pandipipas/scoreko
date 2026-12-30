@@ -22,7 +22,10 @@ export const useGraphicsSettingsStore = defineStore('graphicsSettings', () => {
       safeCommentarySkin = commentarySkins[0]?.id ?? 'opeik-commentary';
     }
 
-    const safeLocale = data?.locale === 'en' || data?.locale === 'es' ? data.locale : 'en';
+    const safeLocale =
+      data?.locale === 'auto' || data?.locale === 'en' || data?.locale === 'es'
+        ? data.locale
+        : 'auto';
     const safeDefaultCountry = data?.defaultCountry ?? 'ES';
 
     return {
@@ -37,7 +40,7 @@ export const useGraphicsSettingsStore = defineStore('graphicsSettings', () => {
     readStorageSnapshot(LS_KEYS.GRAPHICS_SETTINGS, normalizeSettings) ?? {
       scoreboardSkin: 'opeik-runback',
       commentarySkin: 'opeik-commentary',
-      locale: 'en',
+      locale: 'auto',
       defaultCountry: 'ES',
     },
   );
