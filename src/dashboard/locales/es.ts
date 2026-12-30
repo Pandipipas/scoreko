@@ -169,7 +169,7 @@ export default {
   graphicsSkinLabel: 'Tema',
   graphicsTitle: 'Gráficos',
 
-  languageEnglish: 'Inglés',
+  languageEnglish: 'English',
   languageSpanish: 'Español',
 
   menuAbout: 'Acerca de',
