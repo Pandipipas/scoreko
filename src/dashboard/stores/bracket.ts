@@ -310,19 +310,15 @@ export const useBracketStore = defineStore('bracket', () => {
 
   const activeMatchFormat = computed<ResolvedMatchFormat>(() => getMatchFormat(activeMatch.value));
 
-  const {
-    reportHistory,
-    combinedReportHistory,
-    recordReportHistory,
-    removeReportHistoryEntry,
-  } = createReportHistoryHelpers({
-    allReportHistory,
-    currentTournamentKey,
-    currentTournamentSlug,
-    provider,
-    attached,
-    matches,
-  });
+  const { reportHistory, combinedReportHistory, recordReportHistory, removeReportHistoryEntry } =
+    createReportHistoryHelpers({
+      allReportHistory,
+      currentTournamentKey,
+      currentTournamentSlug,
+      provider,
+      attached,
+      matches,
+    });
 
   let contextGen = 0;
   let eventsFetchSeq = 0;

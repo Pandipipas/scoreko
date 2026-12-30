@@ -31,10 +31,7 @@ export interface StationActionsContext {
   runBracketAction: <T>(task: () => Promise<T>, options: RunActionOptions) => Promise<T | null>;
   debouncedFetchChallongeMatches: (slug: string) => void;
   debouncedFetchStartggSets: (groupId: string) => void;
-  fetchStartggStreamQueue: (
-    slug?: string,
-    options?: { silent?: boolean },
-  ) => Promise<unknown>;
+  fetchStartggStreamQueue: (slug?: string, options?: { silent?: boolean }) => Promise<unknown>;
   notifySuccess: (msg: string) => void;
   notifyError: (msg: string) => void;
   notifyWarning: (msg: string) => void;

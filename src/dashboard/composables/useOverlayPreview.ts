@@ -21,9 +21,7 @@ export function useOverlayPreview(options: UseOverlayPreviewOptions): {
   isIframeLoading: Ref<boolean>;
   iframeUrl: ComputedRef<string>;
   layout: ComputedRef<PreviewLayout | null>;
-  stageContentStyle: ComputedRef<
-    { width: string; height: string; transform: string } | undefined
-  >;
+  stageContentStyle: ComputedRef<{ width: string; height: string; transform: string } | undefined>;
   onStageResize: (size: { width: number; height: number }) => void;
   reloadPreview: () => void;
 } {
@@ -36,7 +34,11 @@ export function useOverlayPreview(options: UseOverlayPreviewOptions): {
   const layout = computed(() => {
     const graphic = options.graphic();
     if (!graphic) return null;
-    return calculatePreviewLayout(stageWidth.value, graphic, options.mode ? options.mode() : 'full');
+    return calculatePreviewLayout(
+      stageWidth.value,
+      graphic,
+      options.mode ? options.mode() : 'full',
+    );
   });
 
   const stageContentStyle = computed(() => {
