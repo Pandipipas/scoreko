@@ -461,6 +461,12 @@ pub fn close_update_window(app_handle: &tauri::AppHandle) {
     }
 }
 
+pub fn close_changelog_window(app_handle: &tauri::AppHandle) {
+    if let Some(win) = app_handle.get_webview_window("changelog") {
+        let _ = win.close();
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "state", content = "payload")]
 pub enum UpdateStatus {
@@ -497,6 +503,7 @@ pub enum UpdateChoice {
     Install,
     Later,
     CloseError,
+    CloseChangelog,
 }
 
 #[derive(Debug, Clone)]
@@ -911,6 +918,12 @@ impl UpdateService {
                 self.reset_idle();
                 if let Some(ref handle) = self.get_app_handle() {
                     close_update_window(handle);
+                }
+                Ok(())
+            }
+            UpdateChoice::CloseChangelog => {
+                if let Some(ref handle) = self.get_app_handle() {
+                    close_changelog_window(handle);
                 }
                 Ok(())
             }
