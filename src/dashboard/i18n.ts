@@ -16,13 +16,21 @@ const messages: Record<Locale, Translations> = {
   es,
 };
 
+const detectSystemLocale = (): Locale =>
+  typeof navigator !== 'undefined' && navigator.language?.toLowerCase().startsWith('es')
+    ? 'es'
+    : 'en';
+
+const isExplicitLocale = (value?: unknown): value is Locale => value === 'en' || value === 'es';
+
 const normalizeLocale = (value?: unknown): Locale => {
   if (value === 'es') return 'es';
   return 'en';
 };
 
 const getStoredLocale = (): Locale => {
-  return normalizeLocale(readStorage(STORAGE_KEY));
+  const stored = readStorage(STORAGE_KEY);
+  return isExplicitLocale(stored) ? stored : detectSystemLocale();
 };
 
 export const locale = ref<Locale>(getStoredLocale());
@@ -44,12 +52,16 @@ watch(
       return;
     }
 
-    if (newLocale) {
-      const normalized = normalizeLocale(newLocale);
-      if (normalized !== locale.value) {
-        locale.value = normalized;
+    if (isExplicitLocale(newLocale)) {
+      if (newLocale !== locale.value) {
+        locale.value = newLocale;
       }
-      writeStorage(STORAGE_KEY, normalized);
+      writeStorage(STORAGE_KEY, newLocale);
+    } else if (newLocale === 'auto' && !isExplicitLocale(readStorage(STORAGE_KEY))) {
+      const detected = detectSystemLocale();
+      if (detected !== locale.value) {
+        locale.value = detected;
+      }
     }
   },
 );

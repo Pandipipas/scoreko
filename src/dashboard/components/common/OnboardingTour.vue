@@ -2,7 +2,7 @@
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { useDashboardUi } from '../../composables/useDashboardUi';
-import { t } from '../../i18n';
+import { locale, setLocale, t } from '../../i18n';
 import {
   TOUR_DEFINITIONS,
   computeTourPopoverPosition,
@@ -441,6 +441,32 @@ onUnmounted(() => {
 
             <div class="tour-popover__body text-body2">
               {{ t(currentStep.descKey) }}
+              <div
+                v-if="currentStep.id === 'dashboard-welcome'"
+                class="tour-welcome-lang row items-center no-wrap q-gutter-x-xs"
+              >
+                <QIcon name="translate" size="16px" color="grey-5" class="q-mr-xs" />
+                <QBtn
+                  flat
+                  dense
+                  no-caps
+                  size="sm"
+                  :label="t('languageEnglish')"
+                  class="tour-lang-btn"
+                  :class="{ 'is-active': locale === 'en' }"
+                  @click="setLocale('en')"
+                />
+                <QBtn
+                  flat
+                  dense
+                  no-caps
+                  size="sm"
+                  :label="t('languageSpanish')"
+                  class="tour-lang-btn"
+                  :class="{ 'is-active': locale === 'es' }"
+                  @click="setLocale('es')"
+                />
+              </div>
             </div>
 
             <div class="tour-popover__footer">
@@ -622,6 +648,25 @@ onUnmounted(() => {
   color: var(--text-muted);
   line-height: 1.45;
   font-size: 0.85rem;
+}
+
+.tour-welcome-lang {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.tour-lang-btn {
+  padding: 2px 10px;
+  border-radius: 6px;
+  color: var(--text-muted);
+  border: 1px solid var(--border-subtle);
+
+  &.is-active {
+    color: var(--q-primary);
+    background: var(--bg-primary-transparent);
+    border-color: rgba(230, 107, 60, 0.45);
+  }
 }
 
 .tour-popover__footer {

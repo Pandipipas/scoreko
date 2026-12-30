@@ -13,8 +13,8 @@
     },
     "locale": {
       "type": "string",
-      "enum": ["en", "es"],
-      "default": "en"
+      "enum": ["auto", "en", "es"],
+      "default": "auto"
     },
     "defaultCountry": {
       "type": "string",
@@ -25,7 +25,7 @@
   "default": {
     "scoreboardSkin": "opeik-runback",
     "commentarySkin": "opeik-commentary",
-    "locale": "en",
+    "locale": "auto",
     "defaultCountry": "ES"
   }
 }
