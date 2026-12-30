@@ -1655,6 +1655,17 @@ async fn updater_routes_and_lifecycle_work() {
     assert!(ch_val["html"].as_str().unwrap().contains("<h3>Added</h3>"));
 
     let req = Request::builder()
+        .method("POST")
+        .uri("/api/updater/choice")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({ "choice": "close-changelog" }).to_string(),
+        ))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    let req = Request::builder()
         .method("GET")
         .uri("/api/updater/mock/latest.json")
         .body(Body::empty())

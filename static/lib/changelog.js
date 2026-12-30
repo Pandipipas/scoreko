@@ -2,7 +2,12 @@
   const closeBtn = document.getElementById('closeBtn');
   if (closeBtn) {
     closeBtn.addEventListener('click', () => {
-      window.close();
+      // WebView2 blanks the page on window.close() without closing the native Tauri window
+      fetch('/api/updater/choice', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ choice: 'close-changelog' }),
+      }).catch(() => {});
     });
   }
 
