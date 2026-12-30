@@ -61,4 +61,47 @@ describe('i18n', () => {
     expect(locale.value).toBe('en');
     expect(localStorage.getItem(LS_KEYS.LANGUAGE)).toBe('en');
   });
+
+  it('auto-detects Spanish from navigator.language when storage is empty and replicant is auto', async () => {
+    const langSpy = vi.spyOn(navigator, 'language', 'get').mockReturnValue('es-ES');
+    try {
+      vi.resetModules();
+      const { locale } = await import('../i18n');
+
+      expect(locale.value).toBe('es');
+
+      mockGraphicsSettingsReplicant.data = { locale: 'auto' };
+      await nextTick();
+
+      expect(locale.value).toBe('es');
+      expect(localStorage.getItem(LS_KEYS.LANGUAGE)).toBeNull();
+    } finally {
+      langSpy.mockRestore();
+    }
+  });
+
+  it('keeps an explicit replicant locale over navigator.language and persists setLocale from auto', async () => {
+    const langSpy = vi.spyOn(navigator, 'language', 'get').mockReturnValue('es-MX');
+    try {
+      vi.resetModules();
+      const { locale, setLocale } = await import('../i18n');
+
+      expect(locale.value).toBe('es');
+
+      mockGraphicsSettingsReplicant.data = { locale: 'en' };
+      await nextTick();
+
+      expect(locale.value).toBe('en');
+      expect(localStorage.getItem(LS_KEYS.LANGUAGE)).toBe('en');
+
+      mockGraphicsSettingsReplicant.data = { locale: 'auto' };
+      await nextTick();
+      setLocale('en');
+
+      expect(mockGraphicsSettingsReplicant.data.locale).toBe('en');
+      expect(mockGraphicsSettingsReplicant.save).toHaveBeenCalledWith(true);
+    } finally {
+      langSpy.mockRestore();
+    }
+  });
 });
