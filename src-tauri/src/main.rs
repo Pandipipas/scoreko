@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use scoreko_lib::brand::APP_NAME;
-use scoreko_lib::config::{get_runtime_config, load_env_file, BundleConfig};
+use scoreko_lib::brand::{APP_NAME, APP_SLUG};
+use scoreko_lib::config::{get_runtime_config, load_env_file, AppRuntimeConfig, BundleConfig};
 use scoreko_lib::paths::{get_application_paths, ApplicationPathsParams};
 use scoreko_lib::replicants::ReplicantStore;
 use scoreko_lib::shortcuts::GlobalShortcutService;
@@ -40,7 +40,35 @@ fn show_fatal_dialog(title: &str, message: &str) {
     }
 }
 
+fn apply_dev_runtime_defaults(config: &mut AppRuntimeConfig, is_dev: bool) {
+    if !is_dev {
+        return;
+    }
+    if config.user_data_directory_name == APP_SLUG {
+        config.user_data_directory_name = format!("{}-dev", APP_SLUG);
+    }
+    if config.title == APP_NAME {
+        config.title = format!("{} (Dev)", APP_NAME);
+    }
+}
+
+fn find_manifest_project_root() -> Option<PathBuf> {
+    let manifest_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let parent = manifest_root.parent()?;
+    if parent.join(".env").is_file() || parent.join(".env.example").is_file() {
+        Some(parent.to_path_buf())
+    } else {
+        None
+    }
+}
+
 fn locate_project_root(resource_dir: Option<&Path>) -> PathBuf {
+    // dev builds run out of target/debug, so check the workspace root before exe_dir/dist
+    #[cfg(debug_assertions)]
+    if let Some(root) = find_manifest_project_root() {
+        return root;
+    }
+
     if let Ok(exe_path) = std::env::current_exe() {
         if let Some(exe_dir) = exe_path.parent() {
             if exe_dir.join("static").is_dir() || exe_dir.join("dist").is_dir() {
@@ -55,11 +83,9 @@ fn locate_project_root(resource_dir: Option<&Path>) -> PathBuf {
         }
     }
 
-    let manifest_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    if let Some(parent) = manifest_root.parent() {
-        if parent.join(".env").is_file() || parent.join(".env.example").is_file() {
-            return parent.to_path_buf();
-        }
+    #[cfg(not(debug_assertions))]
+    if let Some(root) = find_manifest_project_root() {
+        return root;
     }
 
     if let Ok(cwd) = std::env::current_dir() {
@@ -73,6 +99,7 @@ fn locate_project_root(resource_dir: Option<&Path>) -> PathBuf {
         }
     }
 
+    let manifest_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     manifest_root
         .parent()
         .map(PathBuf::from)
@@ -121,17 +148,21 @@ fn run_app() -> Result<()> {
             let resource_dir = app.path().resource_dir().ok();
             let root_path = locate_project_root(resource_dir.as_deref());
 
-            let home_env = scoreko_lib::paths::default_app_home_dir().join(".env");
-            if home_env.is_file() {
-                let _ = load_env_file(&home_env);
+            // keep dev isolated from the official installation's ~/.scoreko/.env
+            if !is_dev {
+                let home_env = scoreko_lib::paths::default_app_home_dir().join(".env");
+                if home_env.is_file() {
+                    let _ = load_env_file(&home_env);
+                }
             }
             let env_file_path = root_path.join(".env");
             let _ = load_env_file(&env_file_path);
             let mut config_load_error = None;
-            let runtime_config = get_runtime_config().unwrap_or_else(|err| {
+            let mut runtime_config = get_runtime_config().unwrap_or_else(|err| {
                 config_load_error = Some(err);
-                scoreko_lib::config::AppRuntimeConfig::default()
+                AppRuntimeConfig::default()
             });
+            apply_dev_runtime_defaults(&mut runtime_config, is_dev);
 
             // needed so Windows groups the taskbar icon properly
             #[cfg(windows)]
@@ -300,4 +331,34 @@ fn main() -> Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apply_dev_runtime_defaults_isolates_defaults_in_dev_only() {
+        let mut dev_cfg = AppRuntimeConfig::default();
+        apply_dev_runtime_defaults(&mut dev_cfg, true);
+        assert_eq!(
+            dev_cfg.user_data_directory_name,
+            format!("{}-dev", APP_SLUG)
+        );
+        assert_eq!(dev_cfg.title, format!("{} (Dev)", APP_NAME));
+
+        let mut custom_cfg = AppRuntimeConfig {
+            user_data_directory_name: "scoreko-custom".to_string(),
+            title: "Custom Title".to_string(),
+            ..Default::default()
+        };
+        apply_dev_runtime_defaults(&mut custom_cfg, true);
+        assert_eq!(custom_cfg.user_data_directory_name, "scoreko-custom");
+        assert_eq!(custom_cfg.title, "Custom Title");
+
+        let mut release_cfg = AppRuntimeConfig::default();
+        apply_dev_runtime_defaults(&mut release_cfg, false);
+        assert_eq!(release_cfg.user_data_directory_name, APP_SLUG);
+        assert_eq!(release_cfg.title, APP_NAME);
+    }
 }
