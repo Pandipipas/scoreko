@@ -20,6 +20,13 @@ export const scoreboardSkins: readonly OverlaySkinMeta[] = [
         author: 'Scoreko',
         description: 'Scoreko scoreboard tailored for Tekken 8 top HUD alignment',
       },
+      {
+        id: 'scoreko-street-fighter-6',
+        slug: 'street-fighter-6',
+        name: 'Street Fighter 6',
+        author: 'Scoreko',
+        description: 'Scoreko scoreboard tailored for Street Fighter 6 top HUD alignment',
+      },
     ],
   },
 ];
