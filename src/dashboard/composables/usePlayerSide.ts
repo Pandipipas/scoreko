@@ -351,8 +351,10 @@ export function usePlayerSide(side: 'left' | 'right') {
   const onSelect = (id: string) => {
     focused.value = false;
     filter.value = '';
+    userManuallyCleared.value = false;
 
     if (!id) {
+      playerId.value = '';
       nameOverride.value = '';
       teamOverride.value = '';
       countryOverride.value = '';
@@ -362,6 +364,7 @@ export function usePlayerSide(side: 'left' | 'right') {
 
     if (!playersStore.players[id]) return;
 
+    playerId.value = id;
     nameOverride.value = '';
     inputValue.value = getPlayerLabel(id);
     applyPlayerData(id);
