@@ -39,7 +39,7 @@ export default {
   aboutTechStackTitle: 'Tech stack',
   aboutUpToDate: 'You are already on the latest version.',
   aboutUpdateAvailable: 'Update available:',
-  aboutUpdateCheckFailed: 'Could not check for updates right now.',
+  aboutUpdateCheckFailed: 'Could not check for updates.',
   aboutVersionCopied: 'Version info copied to clipboard',
   aboutVersionCopyFailed: 'Could not copy version info',
 
@@ -73,7 +73,7 @@ export default {
   bracketMatchCovered: 'Match loaded to Scoreboard',
   bracketMatchUncovered: 'Match removed from Scoreboard',
   bracketMatches: 'Matches',
-  bracketNoActiveMatches: 'No active matches available. Select a pool or tournament.',
+  bracketNoActiveMatches: 'No active matches. Select a pool or tournament.',
   bracketPhase: 'Phase',
   bracketPlayableOnly: 'Playable only',
   bracketPool: 'Pool',
@@ -95,14 +95,14 @@ export default {
   bracketStagePlaceholder: 'Stage',
   bracketStageNone: 'None',
   bracketStagePools: 'Pools',
-  bracketStageQuarterFinals: 'Quarter-Finals',
+  bracketStageQuarterFinals: 'Quarterfinals',
   bracketStageRound1: 'Round 1',
   bracketStageRound2: 'Round 2',
   bracketStageRound3: 'Round 3',
   bracketStageRound4: 'Round 4',
   bracketStageRound5: 'Round 5',
   bracketStageRound6: 'Round 6',
-  bracketStageSemiFinals: 'Semi-Finals',
+  bracketStageSemiFinals: 'Semifinals',
   bracketStateCompleted: 'Completed',
   bracketStateInProgress: 'In Progress',
   bracketStateUpcoming: 'Upcoming',
@@ -120,7 +120,7 @@ export default {
   matchActionResetConfirmTitle: 'Reset Match?',
   matchActionResetConfirmMsg:
     'Are you sure you want to reset this match? This will clear any reported score and revert its progress.',
-  matchActionMarkInProgress: 'Mark in Progress',
+  matchActionMarkInProgress: 'Mark In Progress',
   matchActionResetSuccess: 'Match reset',
   matchActionResetFailed: 'Failed to reset match',
   matchActionInProgressSuccess: 'Match marked in progress',
@@ -187,7 +187,7 @@ export default {
   packsInstallBtn: 'Download Pack',
   packsLoadingRegistry: 'Loading registry from pack repository...',
   packsManifestCharacters: 'characters',
-  packsManifestLoadError: 'Failed to load pack details. Please try again.',
+  packsManifestLoadError: 'Could not load pack details. Try again.',
   packsNewCharactersTitle: 'New Characters',
   packsNoPacksFound: 'No packs found matching your search.',
   packsRosterTitle: 'Character Roster',
@@ -214,7 +214,7 @@ export default {
   packsUninstallFailed: 'Failed to uninstall pack: {error}',
   packsUpdateCompleted: 'Pack "{name}" updated',
   packsUpdateFailed: 'Failed to update pack: {error}',
-  packsDownloadCancelled: 'Download cancelled for pack "{name}"',
+  packsDownloadCancelled: 'Download canceled for pack "{name}"',
   packsDownloadCancelFailed: 'Failed to cancel download: {error}',
   packsRefreshBtn: 'Check Updates',
   packsRefreshSuccess: 'Pack catalog refreshed',
@@ -278,12 +278,12 @@ export default {
   playersEditPlayer: 'Edit player',
   playersAlreadyImported: 'Imported',
   playersAlreadyImportedTooltip:
-    'This player is already saved in your local list. It will only be linked to this tournament.',
+    'This player is already in your local list. They will only be linked to this tournament.',
   playersExpires: 'Expires {date}',
   playersParticipationUntil: 'Active in tournament until {date}',
   playersParticipatingIn: 'Participating in {tournament}',
   playersGamertagRequired: 'Gamertag is required',
-  playersImportJsonError: 'Could not import JSON file. Check the format.',
+  playersImportJsonError: 'Could not import file. Check the format.',
   playersImportPlayers: 'Import Tournament Players',
   playersLabelActions: 'Actions',
   playersLabelCountry: 'Country',
@@ -408,7 +408,7 @@ export default {
   playersProfileLinkedToast: 'Linked to {platform} and profile loaded',
   playersManualLinkSaved: 'Linked to {platform}',
   playersLookupFallbackToast: 'Saved {platform} ID manually (lookup failed: {error})',
-  playersOverwritePrompt: 'Some profile fields differ from your current values.',
+  playersOverwritePrompt: 'Some profile fields differ from what you have saved.',
   playersOverwriteApplyBtn: 'Apply photo & fields',
   playersSyncProfileBtn: 'Sync photo & info',
   playersSearchInTournamentsBtn: 'Search my tournaments',
@@ -422,17 +422,17 @@ export default {
   playersSearchNoResults: 'No matching participants found in your recent tournaments.',
 
   quickMatchVs: 'VS',
-  quickMatchesAutoInProgress: 'Auto In-Progress',
+  quickMatchesAutoInProgress: 'Auto In Progress',
   quickMatchesAutoInProgressTooltip:
     'Automatically mark pending matches as In Progress when sent to scoreboard',
   quickMatchesConnectHint: 'Connect your account in Settings to import matches.',
   quickMatchesNoPinnedHint: 'No tournament pinned. Pin one from Tournament Hub.',
-  quickMatchesNoPlayable: 'No playable matches available',
-  quickMatchesNoSearchResults: 'No matches match your filter',
+  quickMatchesNoPlayable: 'No playable matches',
+  quickMatchesNoSearchResults: 'No matches found for your filter',
   quickMatchesClearFilters: 'Clear filters',
   quickMatchesRefreshTooltip: 'Refresh matches & stream queue',
   quickMatchesSearchPlaceholder: 'Search player or round...',
-  quickMatchesStreamEmpty: 'No matches currently in stream queue',
+  quickMatchesStreamEmpty: 'No matches in stream queue',
   quickMatchesTabPlayable: 'Playable',
   quickMatchesTabStreamQueue: 'Stream Queue',
   quickMatchesTitle: 'Quick Matches',
@@ -524,7 +524,7 @@ export default {
   settingsCapNoteStartggNoRoster:
     'Registration and attendee additions/removals are managed only on start.gg web.',
   settingsCapNoteStartggNoCheckIn:
-    'start.gg check-in is self-service on web and not exposed as an admin API mutation.',
+    'start.gg check-in is self-service on the web and cannot be managed via the API.',
   settingsCapNoteChallongeNoCall:
     'Challonge only supports Underway (in-progress) match state, without a separate Called state.',
   settingsCapNoteChallongeStations:
@@ -579,7 +579,7 @@ export default {
   settingsStartggTokenSaved: 'start.gg token saved.',
   settingsTitle: 'Settings',
   settingsTokenSet: 'Token set',
-  settingsTokenSaveFailed: 'Failed to save token. Please try again.',
+  settingsTokenSaveFailed: 'Could not save token. Try again.',
   integrationImportedPlayers: 'Imported {count} players.',
   integrationAutoImportedPlayers: 'Auto-imported {count} players.',
   integrationAutoImportFailed: 'Failed to auto-import tournament players.',
@@ -643,14 +643,14 @@ export default {
   standingsSubtitle: 'Final results and tournament rankings',
   standingsEmpty: 'No standings available for this event yet.',
   standingsEvent: 'Event',
-  standingsInProgress: 'In progress',
+  standingsInProgress: 'In Progress',
 
   streamQueueActiveOnScoreboard: 'Active on Scoreboard',
   streamQueueAllStreams: 'All Streams',
-  streamQueueEmpty: 'No streams configured or no matches currently queued for this tournament.',
+  streamQueueEmpty: 'No streams configured or matches queued for this tournament.',
   streamQueueMatchPlural: '{count} matches in queue',
   streamQueueMatchSingular: '1 match in queue',
-  streamQueueNoSetsForStream: 'No sets currently assigned to this stream.',
+  streamQueueNoSetsForStream: 'No sets assigned to this stream.',
   streamQueueRefresh: 'Refresh Stream Queue',
   streamQueueSendToScoreboard: 'Send to Scoreboard',
   streamQueueSubtitle: 'Live match assignment across broadcast channels',
@@ -671,7 +671,7 @@ export default {
   tournamentActionFetch: 'Load existing tournament',
   tournamentActionFetchDesc: 'Select from recent tournaments or search by URL/slug',
   tournamentActionCreate: 'Create new tournament',
-  tournamentActionCreateDesc: 'Create a bracket instantly directly in Challonge',
+  tournamentActionCreateDesc: 'Create a bracket directly in Challonge',
   tournamentActionPrompt: 'Choose what you want to do with Challonge:',
   challongeCreateTitle: 'Create Challonge Tournament',
   challongeCreateSubtitle: 'Configure bracket format and details',
@@ -699,7 +699,7 @@ export default {
   challongeDescFinalizeTournament: 'Marks the tournament as complete and computes final standings.',
   challongeBtnResetTournament: 'Reset Tournament',
   challongeDescResetTournament:
-    'Reverts the tournament to its initial unstarted state, clearing all match results.',
+    'Resets the tournament to its initial state and clears all match results.',
   challongeConfirmStateTitle: 'Update Tournament Status',
   challongeConfirmStateMsg: 'Are you sure you want to {action} the tournament?',
   challongeAddPlayerPlaceholder: 'Gamertag (e.g. Daigo)',
@@ -708,13 +708,12 @@ export default {
   challongeParticipantsCount: 'Participants ({count})',
   challongeBtnRandomize: 'Randomize Seeds',
   challongeRandomizeTitle: 'Randomize Seeds',
-  challongeRandomizeMsg:
-    'Are you sure you want to shuffle and randomize seeds for all participants?',
+  challongeRandomizeMsg: 'Are you sure you want to randomize seeds for all participants?',
   challongeDeleteParticipantTitle: 'Delete Participant',
   challongeDeleteParticipantMsg: 'Are you sure you want to remove "{name}" from the tournament?',
   challongeNoParticipants: 'No participants in this tournament yet.',
   challongeBulkInstructions:
-    'Enter one participant per line. You can optionally prefix with a seed number (e.g. 1 | PlayerName).',
+    'Enter one participant per line. Add a seed number before the name if needed (e.g. 1 | PlayerName).',
   challongeBulkFormatHint: 'Format: [Seed | ] Gamertag',
   challongeBtnAddBulk: 'Add Participants',
   challongeStateChangeSuccess: 'Tournament state updated',
@@ -735,11 +734,10 @@ export default {
     'Scoreboard, bracket control panel, and OBS overlays for fighting game tournaments.',
   notFoundTitle: 'Page Not Found',
   notFoundHeading: 'Page not found',
-  notFoundDescription: 'The route you requested does not exist or may have been moved.',
+  notFoundDescription: "This page doesn't exist or was moved.",
   notFoundBackHome: 'Back to Dashboard',
   errorBoundaryTitle: 'View failed to load',
-  errorBoundaryDescription:
-    'An unexpected interface or network error occurred while loading this view.',
+  errorBoundaryDescription: 'Something went wrong while loading this view.',
   errorBoundaryDetails: 'Error details',
   errorBoundaryRetry: 'Try Again',
   errorBoundaryGoHome: 'Go to Dashboard',
@@ -749,7 +747,7 @@ export default {
   packsRetry: 'Retry',
   aboutRetry: 'Retry',
   aboutContributorsError: 'Failed to load contributors from GitHub.',
-  aboutContributorsEmpty: 'No contributors available right now.',
+  aboutContributorsEmpty: 'No contributors available.',
 
   activeMatchTimerTooltip: 'Elapsed time since match was loaded',
   activeMatchTimerWarningTooltip: 'Match has exceeded {minutes}m. Check player readiness or DQ.',
@@ -799,7 +797,7 @@ export default {
   settingsToQueueAlertsHint:
     'Shows badges and a notification when Auto-Sync detects new queued or ready sets.',
   settingsToQueueSoundLabel: 'Sound chime on new sets',
-  settingsToQueueSoundHint: 'Plays a subtle chime when Auto-Sync detects new sets.',
+  settingsToQueueSoundHint: 'Plays a short chime when Auto-Sync finds new sets.',
   settingsToAutoInProgressLabel: 'Auto-mark sets In Progress',
   settingsToAutoInProgressHint:
     'Automatically marks a match as In Progress on start.gg / Challonge when loaded to the scoreboard.',
@@ -846,10 +844,10 @@ export default {
 
   settingsShortcutsTitle: 'Keyboard Shortcuts',
   settingsShortcutsSubtitle:
-    'Control the scoreboard from any window, even when Scoreko is minimized or in the background (OBS, game, or browser focused).',
+    'Control the scoreboard from any window, even when Scoreko is minimized or in the background.',
   settingsShortcutsEnabledLabel: 'Enable keyboard shortcuts',
   settingsShortcutsEnabledHint:
-    'Listens for your configured shortcuts while Scoreko is running so you can control the scoreboard from any window.',
+    'Keeps your shortcuts active while Scoreko is running so you can control the scoreboard from any window.',
   settingsShortcutsResetAll: 'Reset Defaults',
   settingsShortcutsUnsupported: 'Keyboard shortcuts are only available on desktop platforms.',
   settingsShortcutsPaused: 'Shortcuts are temporarily paused while recording a key combination.',
@@ -860,7 +858,7 @@ export default {
   settingsShortcutModifierRequired:
     "Shortcuts require Ctrl, Alt, Meta, or a function key (F1–F12) so they don't block typing.",
   settingsShortcutAltGrWarning:
-    'Ctrl+Alt behaves like AltGr on many non-US keyboards; consider using Alt or Alt+Shift instead.',
+    'Ctrl+Alt acts like AltGr on many non-US keyboards. Use Alt or Alt+Shift instead.',
   settingsShortcutConflictWarning:
     'Duplicate shortcut detected. Clear or change duplicate combinations so all actions register cleanly.',
 
@@ -904,14 +902,14 @@ export default {
     'Once you connect a tournament in Tournament Hub, upcoming matches appear right here so you can load players onto the scoreboard in one click without typing them manually.',
   tourDashboardQuickMatchesTitle: 'Quick Matches',
   tourDashboardWelcomeDesc:
-    "Scoreko controls your live match scoreboard and sends it straight to OBS. Here's a quick tour of the main panel — we're showing a sample match while the tour runs so nothing gets overwritten.",
+    "Scoreko controls your live match scoreboard and sends it straight to OBS. Here's a quick tour of the main panel. We're showing a sample match while it runs so nothing gets overwritten.",
   tourDashboardWelcomeTitle: 'Welcome to Scoreko',
   tourFinish: 'Finish',
   tourGraphicsCommentaryDesc:
     "Pick a style for your commentators' lower-third and add it to OBS the same way so caster names and handles update live from the Dashboard.",
   tourGraphicsCommentaryTitle: 'Commentary Overlay',
   tourGraphicsScoreboardDesc:
-    'Pick how your live scoreboard looks on stream. Use "Drag into OBS" or "Copy URL" to add it in OBS as a 1920x1080 Browser Source — it updates automatically whenever you change scores.',
+    'Pick how your live scoreboard looks on stream. Use "Drag into OBS" or "Copy URL" to add it in OBS as a 1920x1080 Browser Source. It updates automatically whenever you change scores.',
   tourGraphicsScoreboardTitle: 'Scoreboard Overlay',
   tourGraphicsToolbarDesc:
     'Turn on a temporary sample match to see how skins look without touching your real scoreboard, or open the step-by-step guide to connect Scoreko with OBS.',
@@ -957,7 +955,7 @@ export default {
   graphicsObsGuideStep1: 'Choose your scoreboard and commentary overlay skin below.',
   graphicsObsGuideStep2:
     'Drag "Drag into OBS" directly onto OBS, or click "Copy URL" and add a Browser Source (1920x1080).',
-  graphicsObsGuideStep3: 'Use "Show Preview" to inspect changes live before going live.',
+  graphicsObsGuideStep3: 'Use "Show Preview" to check your overlays before going live.',
   graphicsSamplePreviewBtn: 'Load Sample Match',
   graphicsSamplePreviewRestore: 'Restore Previous Scoreboard',
   graphicsSamplePreviewTooltip:
@@ -984,7 +982,7 @@ export default {
   quickGuideTabTips: 'Tips',
   quickGuideShortcutsTitle: 'Keyboard Shortcuts',
   quickGuideShortcutsDisabledHint:
-    'Keyboard shortcuts are currently disabled. You can turn them on under Settings > Shortcuts.',
+    'Keyboard shortcuts are disabled. Turn them on in Settings > Shortcuts.',
   quickGuideStartTour: 'Replay Interactive Tour',
   quickGuideFlowStep1Title: '1. Pick a playable or queued match',
   quickGuideFlowStep1Desc:
@@ -1070,7 +1068,7 @@ export default {
   stationsDeleteBtn: 'Delete',
   stationsDeleteConfirmTitle: 'Delete Station',
   stationsDeleteConfirmMsg: 'Are you sure you want to delete station "{name}"?',
-  stationsNoMatchAssigned: 'No match currently assigned',
+  stationsNoMatchAssigned: 'No match assigned',
   stationsReassignBtn: 'Change',
   stationsAssignMatchBtn: 'Assign Match',
   stationCreateSuccess: 'Station created',
@@ -1175,7 +1173,7 @@ export default {
     'Connect start.gg or Challonge in Settings to import tournament history, or report sets in Scoreko.',
   playerHistorySyncingNow: 'Syncing tournament history...',
   playerHistoryEmptyNeverSynced:
-    'Your tournaments have not been synced yet. Sync them to see this player’s history.',
+    "Your tournaments haven't been synced yet. Sync them to see this player's history.",
   playerHistoryEmptyNoMatches: 'No entries found for this player across your synced tournaments.',
   playerHistoryLinkHint:
     'Tip: link their start.gg or Challonge profile on the left if they competed under a different tag.',
@@ -1184,10 +1182,10 @@ export default {
   playerHistoryFilterAll: 'All',
   playerHistoryNoFilterMatches: 'No results match your filter.',
   playerHistorySeedVsPlaceTooltip: 'Seed #{seed} → {place}',
-  playerHistoryOpenRivalTooltip: 'Open {name}’s profile',
+  playerHistoryOpenRivalTooltip: "Open {name}'s profile",
   playerHistoryEntrantsShort: '{count} ent.',
   playerHistoryOpenTournament: 'Open tournament in browser',
-  playerHistoryEmptySets: 'No completed sets recorded for this player yet.',
+  playerHistoryEmptySets: 'No completed sets for this player yet.',
   playerHistoryFrequentRivals: 'Frequent Rivals (H2H)',
   playerHistoryRecentSets: 'Recent Sets',
 
@@ -1200,5 +1198,5 @@ export default {
   playerDialogUnsavedCloseMsg: 'You have unsaved changes on this player. Discard them and close?',
   playerDialogUnsavedSwitchTitle: 'Unsaved Changes',
   playerDialogUnsavedSwitchMsg:
-    'You have unsaved changes on this player. Discard them and open the rival’s profile?',
+    "You have unsaved changes on this player. Discard them and open the rival's profile?",
 };
