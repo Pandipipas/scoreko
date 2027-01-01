@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { type GraphicConfig, type PreviewBackdrop } from '@/shared/graphics';
+import {
+  SAMPLE_PREVIEW_FORMATS,
+  type GraphicConfig,
+  type PreviewBackdrop,
+  type SamplePreviewFormat,
+} from '@/shared/graphics';
 import { useOverlayPreview } from '../../composables/useOverlayPreview';
 import { t } from '../../i18n';
 import GraphicBackdropSwitcher from './GraphicBackdropSwitcher.vue';
@@ -16,6 +21,8 @@ interface Props {
   backdrop: PreviewBackdrop;
   backdropImageUrl?: string;
   ingameAvailable?: boolean;
+  showSampleFormat?: boolean;
+  sampleFormat?: SamplePreviewFormat;
   copied?: boolean;
 }
 
@@ -23,12 +30,15 @@ const props = withDefaults(defineProps<Props>(), {
   previewUrl: undefined,
   backdropImageUrl: '',
   ingameAvailable: false,
+  showSampleFormat: false,
+  sampleFormat: '1v1',
   copied: false,
 });
 
 const emit = defineEmits<{
   'update:modelValue': [value: boolean];
   'update:backdrop': [value: PreviewBackdrop];
+  'update:sampleFormat': [value: SamplePreviewFormat];
   'backdrop-image-error': [];
   copy: [];
   'open-browser': [];
@@ -115,6 +125,25 @@ const {
             size="md"
             @update:model-value="emit('update:backdrop', $event)"
           />
+
+          <div
+            v-if="showSampleFormat"
+            class="sample-format-toggle"
+            role="group"
+            :aria-label="t('graphicsSampleFormatLabel')"
+          >
+            <button
+              v-for="mode in SAMPLE_PREVIEW_FORMATS"
+              :key="mode"
+              type="button"
+              class="sample-format-toggle__btn"
+              :class="{ 'is-active': sampleFormat === mode }"
+              :aria-pressed="sampleFormat === mode"
+              @click="emit('update:sampleFormat', mode)"
+            >
+              {{ mode }}
+            </button>
+          </div>
 
           <QBtn
             flat
@@ -234,5 +263,38 @@ const {
 
 .preview-backdrop--light {
   background-color: #e6e9ef;
+}
+
+.sample-format-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid color-mix(in srgb, var(--q-warning) 38%, transparent);
+}
+
+.sample-format-toggle__btn {
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--q-warning);
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
+
+  &:hover:not(.is-active) {
+    background: color-mix(in srgb, var(--q-warning) 16%, transparent);
+  }
+
+  &.is-active {
+    background: var(--q-warning);
+    color: var(--q-dark-page, #16181f);
+  }
 }
 </style>
