@@ -519,7 +519,6 @@ onUnmounted(() => {
     <PackCharacterLightbox
       v-model="isImagePreviewOpen"
       v-model:active-index="lightboxIndex"
-      :pack="selectedPack"
       :characters="lightboxCharacters"
       :kind="lightboxKind"
       :assist-label="selectedAssistSingular"

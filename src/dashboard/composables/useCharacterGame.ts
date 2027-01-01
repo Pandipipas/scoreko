@@ -94,6 +94,7 @@ export function useCharacterGame() {
   const rightAssistInput = ref('');
 
   const selectionsByGame = ref<Record<string, SavedGameSelections>>({});
+  let pendingInitialLoad = false;
 
   const getSlotSlug = (side: 'left' | 'right', index: number): string => {
     const sb = scoreboardStore.scoreboard;
@@ -251,7 +252,8 @@ export function useCharacterGame() {
     if (!assistBySlug.has(nextLeftAssist)) nextLeftAssist = '';
     if (!assistBySlug.has(nextRightAssist)) nextRightAssist = '';
 
-    const defaults = getDefaultCharactersByGame(game);
+    const defaults = isGameSwitch || pendingInitialLoad ? getDefaultCharactersByGame(game) : null;
+    pendingInitialLoad = false;
     if (defaults) {
       if (!nextLeft && bySlug.has(defaults.leftCharacter)) nextLeft = defaults.leftCharacter;
       if (!nextRight && bySlug.has(defaults.rightCharacter)) nextRight = defaults.rightCharacter;
@@ -309,9 +311,12 @@ export function useCharacterGame() {
         snapshotCurrentGameSelections(previousGame);
       }
 
-      if (newGame && characterOptions.value.length === 0) return;
+      if (newGame && characterOptions.value.length === 0) {
+        pendingInitialLoad = true;
+        return;
+      }
 
-      applyCharactersForGame(newGame, Boolean(previousGame && previousGame !== newGame));
+      applyCharactersForGame(newGame, previousGame !== undefined && previousGame !== newGame);
     },
     { immediate: true },
   );
@@ -342,7 +347,7 @@ export function useCharacterGame() {
       rightAssistInput.value = assistOptionsMap.value.get(sb.rightAssist)?.label ?? '';
       snapshotCurrentGameSelections(sb.game);
     },
-    { immediate: true, deep: true },
+    { immediate: true },
   );
 
   watch(installedPacksRevision, () => {

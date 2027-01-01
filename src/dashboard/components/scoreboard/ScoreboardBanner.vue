@@ -30,7 +30,6 @@ interface BannerPortraitSlot {
   src: string;
   offset: string;
   zIndex: number;
-  isAssist: boolean;
 }
 
 interface BannerIdentityCard {
@@ -258,7 +257,7 @@ const buildSideData = (side: Side): BannerSideView => {
         },
       ] satisfies BannerIdentityCard[],
       portraitSlots: demoCharImage
-        ? [{ slotIndex: 0, src: demoCharImage, offset: '0%', zIndex: 10, isAssist: false }]
+        ? [{ slotIndex: 0, src: demoCharImage, offset: '0%', zIndex: 10 }]
         : [],
       bracketStatus,
       score,
@@ -285,7 +284,7 @@ const buildSideData = (side: Side): BannerSideView => {
   const characterSlug = isLeft ? sb.leftCharacter : sb.rightCharacter;
   const characterInput = isLeft ? leftCharacterInput.value : rightCharacterInput.value;
 
-  const rawPortraits: Array<{ slotIndex: number; src: string; isAssist: boolean }> = [];
+  const rawPortraits: Array<{ slotIndex: number; src: string }> = [];
   const totalSlots = Math.max(1, charactersPerSide.value);
   for (let slotIndex = 0; slotIndex < totalSlots; slotIndex++) {
     const rawSrc =
@@ -295,14 +294,14 @@ const buildSideData = (side: Side): BannerSideView => {
           : rightCharacterImage.value
         : getSlotImage(side, slotIndex);
     if (rawSrc && !portraitLoadErrors.value[getPortraitErrorKey(side, slotIndex, rawSrc)]) {
-      rawPortraits.push({ slotIndex, src: rawSrc, isAssist: false });
+      rawPortraits.push({ slotIndex, src: rawSrc });
     }
   }
 
   if (hasAssists.value) {
     const assistSrc = isLeft ? leftAssistImage.value : rightAssistImage.value;
     if (assistSrc && !portraitLoadErrors.value[getPortraitErrorKey(side, totalSlots, assistSrc)]) {
-      rawPortraits.push({ slotIndex: totalSlots, src: assistSrc, isAssist: true });
+      rawPortraits.push({ slotIndex: totalSlots, src: assistSrc });
     }
   }
 
@@ -312,7 +311,6 @@ const buildSideData = (side: Side): BannerSideView => {
     src: entry.src,
     offset: offsets[idx] ?? '0%',
     zIndex: 10 - idx,
-    isAssist: entry.isAssist,
   }));
 
   const rawBracketStatus = isLeft ? sb.leftBracketStatus : sb.rightBracketStatus;

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, watch } from 'vue';
-import type { PackAssetKind, PackCharacter, PackRegistryEntry } from '@/types/packs';
+import type { PackAssetKind, PackCharacter } from '@/types/packs';
 import { formatPackBytes } from '@/shared/packs';
 import { t } from '../../i18n';
 
@@ -8,7 +8,6 @@ defineOptions({ name: 'PackCharacterLightbox' });
 
 interface Props {
   modelValue: boolean;
-  pack: PackRegistryEntry | null;
   characters: PackCharacter[];
   activeIndex: number;
   kind: PackAssetKind;

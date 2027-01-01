@@ -259,35 +259,6 @@ export const useScoreboardStore = defineStore('scoreboard', () => {
     scoreboard.value = { ...scoreboard.value, [key]: next };
   };
 
-  const updateCharacters = (leftCharacter: string, rightCharacter: string) => {
-    if (
-      scoreboard.value.leftCharacter === leftCharacter &&
-      scoreboard.value.rightCharacter === rightCharacter
-    ) {
-      return;
-    }
-    scoreboard.value = { ...scoreboard.value, leftCharacter, rightCharacter };
-  };
-
-  const updateSecondaryCharacters = (
-    leftSecondaryCharacters: string[],
-    rightSecondaryCharacters: string[],
-  ) => {
-    const nextLeft = normalizeStringArray(leftSecondaryCharacters);
-    const nextRight = normalizeStringArray(rightSecondaryCharacters);
-    if (
-      arraysEqual(scoreboard.value.leftSecondaryCharacters, nextLeft) &&
-      arraysEqual(scoreboard.value.rightSecondaryCharacters, nextRight)
-    ) {
-      return;
-    }
-    scoreboard.value = {
-      ...scoreboard.value,
-      leftSecondaryCharacters: nextLeft,
-      rightSecondaryCharacters: nextRight,
-    };
-  };
-
   const updateAssist = (side: 'left' | 'right', assist: string) => {
     if (side === 'left') {
       if (scoreboard.value.leftAssist === assist) return;
@@ -296,16 +267,6 @@ export const useScoreboardStore = defineStore('scoreboard', () => {
       if (scoreboard.value.rightAssist === assist) return;
       scoreboard.value = { ...scoreboard.value, rightAssist: assist };
     }
-  };
-
-  const updateAssists = (leftAssist: string, rightAssist: string) => {
-    if (
-      scoreboard.value.leftAssist === leftAssist &&
-      scoreboard.value.rightAssist === rightAssist
-    ) {
-      return;
-    }
-    scoreboard.value = { ...scoreboard.value, leftAssist, rightAssist };
   };
 
   const setSideDuoEnabled = (side: 'left' | 'right', enabled: boolean) => {
@@ -540,10 +501,7 @@ export const useScoreboardStore = defineStore('scoreboard', () => {
     updateGame,
     updateCharacter,
     updateCharacterAt,
-    updateCharacters,
-    updateSecondaryCharacters,
     updateAssist,
-    updateAssists,
     setSideDuoEnabled,
     applyGameCharacterState,
     updatePlayerField,
