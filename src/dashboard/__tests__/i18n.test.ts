@@ -30,7 +30,7 @@ describe('i18n', () => {
     setLocale('en');
 
     expect(t('playerHistoryOpenRivalTooltip', { name: "A$&B $$ C$`D $'E" })).toBe(
-      "Open A$&B $$ C$`D $'E’s profile",
+      "Open A$&B $$ C$`D $'E's profile",
     );
 
     expect(
