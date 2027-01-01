@@ -9,6 +9,9 @@ const skins: Record<string, Component> = {
   'scoreko-tekken-8': createSkinLoader(
     () => import('./skins/scoreko/adaptations/tekken-8/main.vue'),
   ),
+  'scoreko-street-fighter-6': createSkinLoader(
+    () => import('./skins/scoreko/adaptations/street-fighter-6/main.vue'),
+  ),
 };
 </script>
 
