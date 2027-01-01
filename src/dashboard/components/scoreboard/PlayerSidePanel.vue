@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, inject } from 'vue';
+import { computed, inject, ref, watch } from 'vue';
 import { CHARACTER_GAME_KEY } from '../../composables/useCharacterGame';
 import { useDashboardUi } from '../../composables/useDashboardUi';
 import { useTourDemoAssets } from '../../composables/useTourDemoAssets';
 import { t } from '../../i18n';
 import { useBracketStore } from '../../stores/bracket';
+import { usePlayersStore } from '../../stores/players';
 import { useScoreboardStore } from '../../stores/scoreboard';
 import { useShortcutSettingsStore } from '../../stores/shortcut-settings';
 import {
@@ -26,6 +27,7 @@ interface Props {
 const props = defineProps<Props>();
 
 const bracketStore = useBracketStore();
+const playersStore = usePlayersStore();
 const scoreboardStore = useScoreboardStore();
 const shortcutSettingsStore = useShortcutSettingsStore();
 const ux = useDashboardUi();
@@ -128,6 +130,38 @@ const slotTag = computed(() =>
 const setDuoMode = (enabled: boolean) => {
   scoreboardStore.setSideDuoEnabled(props.side, enabled);
 };
+
+const activeDuoSlot = ref<'primary' | 'partner'>('primary');
+
+watch(isDuoActive, (active) => {
+  if (!active) activeDuoSlot.value = 'primary';
+});
+
+const primaryTabLabel = computed(() => {
+  const sb = scoreboardStore.scoreboard;
+  const id = isLeft.value ? sb.leftPlayerId : sb.rightPlayerId;
+  const override = isLeft.value ? sb.leftNameOverride : sb.rightNameOverride;
+  return (
+    override.trim() ||
+    playersStore.players[id]?.gamertag ||
+    t('scoreboardPlayerSlotLabel', { slot: String(playerNumbers.value.primary) })
+  );
+});
+
+const partnerTabLabel = computed(() => {
+  const sb = scoreboardStore.scoreboard;
+  const partner = isLeft.value ? sb.leftPartner : sb.rightPartner;
+  return (
+    partner.nameOverride.trim() ||
+    playersStore.players[partner.playerId]?.gamertag ||
+    t('scoreboardPlayerSlotLabel', { slot: String(playerNumbers.value.secondary) })
+  );
+});
+
+const activeDuoCharIndex = computed(() => (activeDuoSlot.value === 'primary' ? 0 : 1));
+const showActiveDuoCharacter = computed(
+  () => activeDuoSlot.value === 'primary' || characterSlotCount.value >= 2,
+);
 
 const characterSlotCount = computed(() => (isTourDemo.value ? 1 : charactersPerSide.value));
 
@@ -365,64 +399,66 @@ const adjustScore = (delta: number) => {
       </PlayerIdentityFields>
 
       <template v-else>
-        <div class="player-deck__duo-slot">
-          <div class="player-deck__duo-slot-header">
+        <div class="player-deck__duo-tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            class="player-deck__duo-tab"
+            :class="{ 'is-active': activeDuoSlot === 'primary' }"
+            :aria-selected="activeDuoSlot === 'primary'"
+            @click="activeDuoSlot = 'primary'"
+          >
             <span class="player-deck__duo-tag">P{{ playerNumbers.primary }}</span>
-            <span class="player-deck__duo-caption">{{
-              t('scoreboardPlayerSlotLabel', { slot: String(playerNumbers.primary) })
-            }}</span>
-          </div>
+            <img
+              v-if="getCharacterThumb(0)"
+              :src="getCharacterThumb(0)"
+              alt=""
+              decoding="async"
+              class="player-deck__duo-thumb"
+            />
+            <span class="player-deck__duo-tab-name ellipsis">{{ primaryTabLabel }}</span>
+          </button>
 
-          <PlayerIdentityFields :side="side" player-slot="primary">
-            <template #after-fields>
-              <CharacterSlotSelect
-                :side="side"
-                :label="getCharacterFieldLabel(0)"
-                :hint="t('scoreboardCharacterHint')"
-                :model-value="getCharacterModel(0)"
-                :input-value="getCharacterInput(0)"
-                :options="slotOptionsList[0]?.value ?? []"
-                :thumb="getCharacterThumb(0)"
-                :disable="!scoreboardStore.scoreboard.game"
-                @filter="slotFilterControls[0]!.onFilter"
-                @focus="slotFilterControls[0]!.onFocus"
-                @blur="slotFilterControls[0]!.onBlur"
-                @update:input-value="setCharacterInput(0, $event)"
-                @update:model-value="setCharacterModel(0, $event)"
-              />
-            </template>
-          </PlayerIdentityFields>
-        </div>
-
-        <div class="player-deck__duo-slot">
-          <div class="player-deck__duo-slot-header">
+          <button
+            type="button"
+            role="tab"
+            class="player-deck__duo-tab"
+            :class="{ 'is-active': activeDuoSlot === 'partner' }"
+            :aria-selected="activeDuoSlot === 'partner'"
+            @click="activeDuoSlot = 'partner'"
+          >
             <span class="player-deck__duo-tag">P{{ playerNumbers.secondary }}</span>
-            <span class="player-deck__duo-caption">{{
-              t('scoreboardPlayerSlotLabel', { slot: String(playerNumbers.secondary) })
-            }}</span>
-          </div>
-
-          <PlayerIdentityFields :side="side" player-slot="partner">
-            <template #after-fields>
-              <CharacterSlotSelect
-                v-if="characterSlotCount >= 2"
-                :side="side"
-                :label="getCharacterFieldLabel(1)"
-                :hint="t('scoreboardCharacterHint')"
-                :model-value="getCharacterModel(1)"
-                :input-value="getCharacterInput(1)"
-                :options="slotOptionsList[1]?.value ?? []"
-                :thumb="getCharacterThumb(1)"
-                :disable="!scoreboardStore.scoreboard.game"
-                @filter="slotFilterControls[1]!.onFilter"
-                @focus="slotFilterControls[1]!.onFocus"
-                @blur="slotFilterControls[1]!.onBlur"
-                @update:input-value="setCharacterInput(1, $event)"
-                @update:model-value="setCharacterModel(1, $event)"
-              />
-            </template>
-          </PlayerIdentityFields>
+            <img
+              v-if="characterSlotCount >= 2 && getCharacterThumb(1)"
+              :src="getCharacterThumb(1)"
+              alt=""
+              decoding="async"
+              class="player-deck__duo-thumb"
+            />
+            <span class="player-deck__duo-tab-name ellipsis">{{ partnerTabLabel }}</span>
+          </button>
         </div>
+
+        <PlayerIdentityFields :key="activeDuoSlot" :side="side" :player-slot="activeDuoSlot">
+          <template #after-fields>
+            <CharacterSlotSelect
+              v-if="showActiveDuoCharacter"
+              :side="side"
+              :label="getCharacterFieldLabel(activeDuoCharIndex)"
+              :hint="t('scoreboardCharacterHint')"
+              :model-value="getCharacterModel(activeDuoCharIndex)"
+              :input-value="getCharacterInput(activeDuoCharIndex)"
+              :options="slotOptionsList[activeDuoCharIndex]?.value ?? []"
+              :thumb="getCharacterThumb(activeDuoCharIndex)"
+              :disable="!scoreboardStore.scoreboard.game"
+              @filter="slotFilterControls[activeDuoCharIndex]!.onFilter"
+              @focus="slotFilterControls[activeDuoCharIndex]!.onFocus"
+              @blur="slotFilterControls[activeDuoCharIndex]!.onBlur"
+              @update:input-value="setCharacterInput(activeDuoCharIndex, $event)"
+              @update:model-value="setCharacterModel(activeDuoCharIndex, $event)"
+            />
+          </template>
+        </PlayerIdentityFields>
 
         <CharacterSlotSelect
           v-for="slotIdx in extraDuoCharacterIndices"
@@ -534,13 +570,11 @@ const adjustScore = (delta: number) => {
 
     .player-deck__header,
     .player-deck__identity,
-    .player-deck__header-actions,
-    .player-deck__duo-slot-header {
+    .player-deck__header-actions {
       flex-direction: row-reverse;
     }
 
-    .player-deck__title,
-    .player-deck__duo-caption {
+    .player-deck__title {
       text-align: right;
     }
   }
@@ -605,20 +639,43 @@ const adjustScore = (delta: number) => {
   }
 }
 
-.player-deck__duo-slot {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px;
-  border-radius: 10px;
-  background: var(--bg-subtle);
+.player-deck__duo-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.24);
   border: 1px solid var(--border-subtle);
 }
 
-.player-deck__duo-slot-header {
+.player-deck__duo-tab {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
+
+  &:hover:not(.is-active) {
+    color: var(--text-base);
+    background: rgba(255, 255, 255, 0.05);
+  }
+
+  &.is-active {
+    color: var(--text-base);
+    background: color-mix(in srgb, var(--side-accent) 16%, rgba(255, 255, 255, 0.04));
+    border-color: color-mix(in srgb, var(--side-accent) 44%, transparent);
+  }
 }
 
 .player-deck__duo-tag {
@@ -634,14 +691,23 @@ const adjustScore = (delta: number) => {
   color: var(--side-accent);
   background: color-mix(in srgb, var(--side-accent) 14%, transparent);
   border: 1px solid color-mix(in srgb, var(--side-accent) 36%, transparent);
+  flex-shrink: 0;
 }
 
-.player-deck__duo-caption {
-  font-size: 0.7rem;
+.player-deck__duo-thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  object-fit: cover;
+  object-position: top center;
+  border: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.player-deck__duo-tab-name {
+  font-size: 0.78rem;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-muted);
+  min-width: 0;
 }
 
 .player-deck__slot-badge {
