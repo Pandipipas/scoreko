@@ -2,7 +2,7 @@ import { ref, computed, type Ref } from 'vue';
 import type { BracketPlayer, BracketSet, ImportedPlayer, Schemas, StreamQueueSet } from '@/types';
 import { useBracketStore } from '../stores/bracket';
 import { usePlayersStore } from '../stores/players';
-import { useScoreboardStore } from '../stores/scoreboard';
+import { createEmptyPartner, useScoreboardStore } from '../stores/scoreboard';
 import { t } from '../i18n';
 import { detectGrandFinalStage } from '../util/match-format';
 import { useNotify } from './useNotify';
@@ -208,7 +208,11 @@ export function useMatchCoverage() {
 
     bracketStore.setActiveMatch(match);
 
-    const newScoreboard = { ...scoreboardStore.scoreboard };
+    const newScoreboard = {
+      ...scoreboardStore.scoreboard,
+      leftPartner: createEmptyPartner(),
+      rightPartner: createEmptyPartner(),
+    };
     applyPlayerToSide('left', match.player1, newScoreboard);
     applyPlayerToSide('right', match.player2, newScoreboard);
 
