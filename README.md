@@ -40,10 +40,10 @@ It ships as a standalone desktop app for **Windows** and **Linux**, runs its own
 
 ## What It Does
 
-- **Live Scoreboard & Commentary Overlays:** Drop two Browser Sources into OBS and update everything in real time — no manual refreshes, no extra runtime to install. Switch skins from the Graphics tab, and test changes safely in the preview window without ever touching your live stream.
+- **Live Scoreboard & Commentary Overlays:** Drop two Browser Sources into OBS and update everything in real time, with no manual refreshes or extra runtime to install. Switch skins from the Graphics tab and test changes in the preview window without touching your live stream.
 - **Built for Fast Set Turnarounds:** Opt-in global shortcuts let you bump scores or swap sides while you are focused on OBS, chat, or your bracket tab. There is also a command palette, keyboard hints, a match timer, automatic Bo3/Bo5 detection, and FT5/FT7/FT10 formats.
 - **start.gg & Challonge Integration:** Sign in to browse brackets, watch the start.gg Stream Queue with live alerts, filter or assign stations, push the next match straight to the scoreboard, and report results without alt-tabbing back and forth. Your credentials are stored encrypted on your machine.
-- **Player Database & Match History:** Keep player tags, teams, country flags, and per-game character picks in one place, complete with availability indicators, tournament history, and head-to-head rival stats.
+- **Player Database & Match History:** Keep player tags, teams, country flags, and per-game character picks in one place, along with availability indicators, tournament history, and head-to-head stats.
 - **Downloadable Game Packs:** Grab character portraits, logos, and game palettes straight from remote packs inside the app instead of hunting down transparent PNGs ten minutes before pools start.
 - **English & Spanish UI:** Switch the dashboard language anytime from Settings.
 - **Built-In Updates:** Scoreko checks for signed updates and installs them from inside the app, then shows you what changed after restarting.
@@ -158,13 +158,13 @@ If another app is already using port `9090`, create or edit `.env` inside your `
 
 ### Windows Defender pops up on first install
 
-Because Scoreko is an indie open-source app without an expensive EV code-signing certificate, Windows SmartScreen or Defender can occasionally flag a fresh release. Releases are built directly from this repository via GitHub Actions — if you prefer, you can also build it yourself from source below.
+Because Scoreko is an indie open-source app without an expensive EV code-signing certificate, Windows SmartScreen or Defender can occasionally flag a fresh release. Releases are built directly from this repository via GitHub Actions. If you prefer, you can build it from source below.
 
 ---
 
 ## Building from Source (For Developers)
 
-If you want to hack on Scoreko, add a new overlay skin, or build it yourself, here is what powers it under the hood:
+If you want to work on Scoreko, add an overlay skin, or build it yourself, here is the stack:
 
 [![Rust](https://img.shields.io/badge/rust-%23000000.svg?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Tauri](https://img.shields.io/badge/tauri-%2324C8DB.svg?style=for-the-badge&logo=tauri&logoColor=%23FFFFFF)](https://v2.tauri.app/)
@@ -230,7 +230,7 @@ npm run app:build
 
 If something breaks mid-set or you have an idea that would save you clicks on tournament night, open an issue on [GitHub Issues](https://github.com/Pandipipas/scoreko/issues).
 
-Pull requests are always welcome too — check [CONTRIBUTING.md](CONTRIBUTING.md) for branch flow, checks, and code style, [docs/OVERLAY_SKINS_GUIDE.md](docs/OVERLAY_SKINS_GUIDE.md) if you want to create an OBS overlay skin, or [SECURITY.md](SECURITY.md) if you need to report a security issue privately.
+Pull requests are welcome too. Check [CONTRIBUTING.md](CONTRIBUTING.md) for branch flow, checks, and code style, [docs/OVERLAY_SKINS_GUIDE.md](docs/OVERLAY_SKINS_GUIDE.md) to build an OBS overlay skin, or [SECURITY.md](SECURITY.md) to report a security issue privately.
 
 ---
 

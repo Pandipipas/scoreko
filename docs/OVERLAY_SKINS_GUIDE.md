@@ -1,6 +1,6 @@
 # Creating Overlay Skins for Scoreko
 
-This guide explains how Scoreko's OBS broadcast overlays work and walks you through creating, previewing, and registering a new **Scoreboard** or **Commentary** skin.
+How Scoreko's OBS broadcast overlays work, and how to create, preview, and register a **Scoreboard** or **Commentary** skin.
 
 ---
 
@@ -79,7 +79,7 @@ src/
    npm run dev
    ```
 
-2. Open your skin directly in a browser with sample tournament data and a skin override — no OBS or backend required:
+2. Open your skin directly in a browser with sample tournament data and a skin override, without OBS or the backend:
 
    - Scoreboard: `http://localhost:5173/graphics/scoreboard/main.html?preview=sample&skin=<your-skin-id>`
    - Commentary: `http://localhost:5173/graphics/commentary/main.html?preview=sample&skin=<your-skin-id>`
@@ -267,12 +267,12 @@ If your skin requires a new font, bundle its `.woff2` file under `src/graphics/s
 - **Keep the canvas transparent:** Never set an opaque background on `html`, `body`, or a full-screen wrapper.
 - **No scrollbars or pointer interception:** Set `pointer-events: none` on the root overlay container and keep all elements inside `1920×1080`.
 - **Scope your CSS variables:** Define custom properties on your skin's root class (e.g., `.my-skin-root { --accent: ... }`) inside `<style scoped>`. Do not put skin-specific variables on `:global(:root)`.
-- **Handle real tournament edge cases gracefully:**
+- **Handle real tournament edge cases:**
   - Very long sponsor + gamertag strings (use `useFitText()` plus `white-space: nowrap; overflow: hidden; text-overflow: ellipsis;`)
   - Non-Latin / CJK gamertags (include `'Rounded Mplus Bold'` as a fallback font)
   - Missing country flags, empty sponsor tags, empty bracket status (`W`/`L`), empty round labels
   - Single commentator vs. two commentators, and commentators without Twitter/X handles
-  - Two-digit scores (`10`+) — use `font-variant-numeric: tabular-nums`
+  - Two-digit scores (`10`+): use `font-variant-numeric: tabular-nums`
 
 ---
 
