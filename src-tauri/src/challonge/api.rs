@@ -1118,6 +1118,7 @@ pub fn parse_matches(payload: &Value) -> Vec<BracketSet> {
             gamertag: "Unknown".to_string(),
             team: None,
             score: Some(p1_score),
+            partner: None,
         });
 
         let player2 = (!player2_id.is_empty()).then(|| BracketPlayer {
@@ -1125,6 +1126,7 @@ pub fn parse_matches(payload: &Value) -> Vec<BracketSet> {
             gamertag: "Unknown".to_string(),
             team: None,
             score: Some(p2_score),
+            partner: None,
         });
 
         let identifier = coalesce_string(&[(candidate, "identifier"), (attributes, "identifier")]);

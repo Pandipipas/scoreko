@@ -1,4 +1,5 @@
 import { ref, computed, type Ref } from 'vue';
+import { getGameFormatByGame } from '@/shared/characters';
 import type { BracketPlayer, BracketSet, ImportedPlayer, Schemas, StreamQueueSet } from '@/types';
 import { useBracketStore } from '../stores/bracket';
 import { usePlayersStore } from '../stores/players';
@@ -6,7 +7,12 @@ import { createEmptyPartner, useScoreboardStore } from '../stores/scoreboard';
 import { t } from '../i18n';
 import { detectGrandFinalStage } from '../util/match-format';
 import { useNotify } from './useNotify';
-import { CUSTOM_LEFT_PLAYER_ID, CUSTOM_RIGHT_PLAYER_ID } from './usePlayerSide';
+import {
+  CUSTOM_LEFT_PARTNER_ID,
+  CUSTOM_LEFT_PLAYER_ID,
+  CUSTOM_RIGHT_PARTNER_ID,
+  CUSTOM_RIGHT_PLAYER_ID,
+} from './usePlayerSide';
 
 export type ReportScoreValue = number | 'DQ' | null;
 
@@ -150,52 +156,85 @@ export function useMatchCoverage() {
   const scoreboardStore = useScoreboardStore();
   const { notifyInfo, notifySuccess } = useNotify();
 
-  const applyPlayerToSide = (
-    side: 'left' | 'right',
-    player: BracketPlayer | null,
-    newScoreboard: Schemas.Scoreboard,
+  const resolveBracketIdentity = (
+    entry: Pick<BracketPlayer, 'id' | 'gamertag' | 'team'>,
+    customId: string,
   ) => {
-    if (!player) return;
-    const resolvedId = findBracketPlayerId(player, playersStore, bracketStore.provider);
+    const resolvedId = findBracketPlayerId(entry, playersStore, bracketStore.provider);
     if (resolvedId) {
       const existing = playersStore.players[resolvedId];
-      const missingTeam = !existing?.team?.trim() && Boolean(player.team?.trim());
+      const missingTeam = !existing?.team?.trim() && Boolean(entry.team?.trim());
       const missingPlatformId =
-        (bracketStore.provider === 'startgg' && !existing?.startggId && Boolean(player.id)) ||
-        (bracketStore.provider === 'challonge' && !existing?.challongeId && Boolean(player.id));
+        (bracketStore.provider === 'startgg' && !existing?.startggId && Boolean(entry.id)) ||
+        (bracketStore.provider === 'challonge' && !existing?.challongeId && Boolean(entry.id));
 
       if (missingTeam || missingPlatformId) {
         playersStore.mergeIncomingPlayer(resolvedId, {
-          id: player.id,
-          gamertag: player.gamertag,
+          id: entry.id,
+          gamertag: entry.gamertag,
           name: existing?.name || '',
-          team: player.team ?? '',
+          team: entry.team ?? '',
           country: '',
           twitter: '',
-          startggId: bracketStore.provider === 'startgg' ? player.id : undefined,
-          challongeId: bracketStore.provider === 'challonge' ? player.id : undefined,
+          startggId: bracketStore.provider === 'startgg' ? entry.id : undefined,
+          challongeId: bracketStore.provider === 'challonge' ? entry.id : undefined,
         });
       }
     }
 
+    return {
+      playerId: resolvedId || customId,
+      nameOverride: resolvedId ? '' : entry.gamertag,
+      teamOverride: resolvedId ? '' : (entry.team ?? ''),
+    };
+  };
+
+  const applyPlayerToSide = (
+    side: 'left' | 'right',
+    player: BracketPlayer | null,
+    newScoreboard: Schemas.Scoreboard,
+    supportsDuo: boolean,
+    hasDuoEntrant: boolean,
+  ) => {
+    if (!player) return;
+
     const isLeft = side === 'left';
-    const customId = isLeft ? CUSTOM_LEFT_PLAYER_ID : CUSTOM_RIGHT_PLAYER_ID;
-    const playerId = resolvedId || customId;
-    const nameOverride = resolvedId ? '' : player.gamertag;
-    const teamOverride = resolvedId ? '' : (player.team ?? '');
+    const primary = resolveBracketIdentity(
+      player,
+      isLeft ? CUSTOM_LEFT_PLAYER_ID : CUSTOM_RIGHT_PLAYER_ID,
+    );
+    const partner =
+      supportsDuo && player.partner
+        ? resolveBracketIdentity(
+            player.partner,
+            isLeft ? CUSTOM_LEFT_PARTNER_ID : CUSTOM_RIGHT_PARTNER_ID,
+          )
+        : null;
 
     if (isLeft) {
-      newScoreboard.leftPlayerId = playerId;
-      newScoreboard.leftNameOverride = nameOverride;
-      newScoreboard.leftTeamOverride = teamOverride;
+      newScoreboard.leftPlayerId = primary.playerId;
+      newScoreboard.leftNameOverride = primary.nameOverride;
+      newScoreboard.leftTeamOverride = primary.teamOverride;
       newScoreboard.leftCountryOverride = '';
       newScoreboard.leftScore = 0;
+      if (partner) {
+        newScoreboard.leftPartner = { ...partner, countryOverride: '' };
+        newScoreboard.leftDuoEnabled = true;
+      } else if (hasDuoEntrant) {
+        newScoreboard.leftDuoEnabled = false;
+      }
     } else {
-      newScoreboard.rightPlayerId = playerId;
-      newScoreboard.rightNameOverride = nameOverride;
-      newScoreboard.rightTeamOverride = teamOverride;
+      newScoreboard.rightPlayerId = primary.playerId;
+      newScoreboard.rightNameOverride = primary.nameOverride;
+      newScoreboard.rightTeamOverride = primary.teamOverride;
       newScoreboard.rightCountryOverride = '';
       newScoreboard.rightScore = 0;
+      if (partner) {
+        newScoreboard.rightPartner = { ...partner, countryOverride: '' };
+        newScoreboard.rightDuoEnabled = true;
+      } else if (hasDuoEntrant) {
+        newScoreboard.rightDuoEnabled = false;
+      }
     }
   };
 
@@ -213,8 +252,10 @@ export function useMatchCoverage() {
       leftPartner: createEmptyPartner(),
       rightPartner: createEmptyPartner(),
     };
-    applyPlayerToSide('left', match.player1, newScoreboard);
-    applyPlayerToSide('right', match.player2, newScoreboard);
+    const supportsDuo = getGameFormatByGame(newScoreboard.game).maxPlayersPerSide >= 2;
+    const hasDuoEntrant = Boolean(match.player1?.partner || match.player2?.partner);
+    applyPlayerToSide('left', match.player1, newScoreboard, supportsDuo, hasDuoEntrant);
+    applyPlayerToSide('right', match.player2, newScoreboard, supportsDuo, hasDuoEntrant);
 
     const { isGrandFinal, isGrandFinalReset } = detectGrandFinalStage(match.fullRoundText);
     if (isGrandFinal && !isGrandFinalReset) {

@@ -1,10 +1,10 @@
 use serde_json::Value;
 
 use crate::startgg::{
-    BracketPlayer, BracketSet, BracketStanding, ImportedPlayer, StartGGParticipantNode,
-    StartGGPlayerProfileNode, StartGGProfileLookup, StartGGSetNode, StartGGStandingNode,
-    StartGGStationNode, StartGGStreamQueueSetNode, StartGGUserNode, StreamQueueEvent,
-    StreamQueueSet,
+    BracketPartner, BracketPlayer, BracketSet, BracketStanding, ImportedPlayer,
+    StartGGParticipantNode, StartGGPlayerProfileNode, StartGGProfileLookup, StartGGSetNode,
+    StartGGStandingNode, StartGGStationNode, StartGGStreamQueueSetNode, StartGGUserNode,
+    StreamQueueEvent, StreamQueueSet,
 };
 use crate::util::countries::resolve_country_code;
 use crate::util::url::normalize_avatar_url;
@@ -260,12 +260,24 @@ pub fn map_set(s: &StartGGSetNode) -> BracketSet {
     let slot0 = s.slots.first();
     let slot1 = s.slots.get(1);
 
-    let p1_participant = slot0
-        .and_then(|sl| sl.entrant.as_ref())
-        .and_then(|e| e.participants.first());
-    let p2_participant = slot1
-        .and_then(|sl| sl.entrant.as_ref())
-        .and_then(|e| e.participants.first());
+    let p1_entrant = slot0.and_then(|sl| sl.entrant.as_ref());
+    let p2_entrant = slot1.and_then(|sl| sl.entrant.as_ref());
+    let p1_participant = p1_entrant.and_then(|e| e.participants.first());
+    let p2_participant = p2_entrant.and_then(|e| e.participants.first());
+    let p1_partner = p1_entrant
+        .and_then(|e| e.participants.get(1))
+        .map(|p| BracketPartner {
+            id: p.id.to_string(),
+            gamertag: p.gamer_tag.clone(),
+            team: p.prefix.clone(),
+        });
+    let p2_partner = p2_entrant
+        .and_then(|e| e.participants.get(1))
+        .map(|p| BracketPartner {
+            id: p.id.to_string(),
+            gamertag: p.gamer_tag.clone(),
+            team: p.prefix.clone(),
+        });
 
     let state = match s.state {
         Some(2) => "in_progress".to_string(),
@@ -293,6 +305,7 @@ pub fn map_set(s: &StartGGSetNode) -> BracketSet {
         gamertag: p1.gamer_tag.clone(),
         team: p1.prefix.clone(),
         score: Some(p1_score),
+        partner: p1_partner,
     });
 
     let player2 = p2_participant.map(|p2| BracketPlayer {
@@ -300,6 +313,7 @@ pub fn map_set(s: &StartGGSetNode) -> BracketSet {
         gamertag: p2.gamer_tag.clone(),
         team: p2.prefix.clone(),
         score: Some(p2_score),
+        partner: p2_partner,
     });
 
     let mut resolved_winner_id = None;
@@ -364,18 +378,31 @@ pub fn map_stream_queue_set(s: &StartGGStreamQueueSetNode) -> StreamQueueSet {
     let slot0 = s.slots.first();
     let slot1 = s.slots.get(1);
 
-    let p1_participant = slot0
-        .and_then(|sl| sl.entrant.as_ref())
-        .and_then(|e| e.participants.first());
-    let p2_participant = slot1
-        .and_then(|sl| sl.entrant.as_ref())
-        .and_then(|e| e.participants.first());
+    let p1_entrant = slot0.and_then(|sl| sl.entrant.as_ref());
+    let p2_entrant = slot1.and_then(|sl| sl.entrant.as_ref());
+    let p1_participant = p1_entrant.and_then(|e| e.participants.first());
+    let p2_participant = p2_entrant.and_then(|e| e.participants.first());
+    let p1_partner = p1_entrant
+        .and_then(|e| e.participants.get(1))
+        .map(|p| BracketPartner {
+            id: p.id.to_string(),
+            gamertag: p.gamer_tag.clone(),
+            team: p.prefix.clone(),
+        });
+    let p2_partner = p2_entrant
+        .and_then(|e| e.participants.get(1))
+        .map(|p| BracketPartner {
+            id: p.id.to_string(),
+            gamertag: p.gamer_tag.clone(),
+            team: p.prefix.clone(),
+        });
 
     let player1 = p1_participant.map(|p1| BracketPlayer {
         id: p1.id.to_string(),
         gamertag: p1.gamer_tag.clone(),
         team: p1.prefix.clone(),
         score: None,
+        partner: p1_partner,
     });
 
     let player2 = p2_participant.map(|p2| BracketPlayer {
@@ -383,6 +410,7 @@ pub fn map_stream_queue_set(s: &StartGGStreamQueueSetNode) -> StreamQueueSet {
         gamertag: p2.gamer_tag.clone(),
         team: p2.prefix.clone(),
         score: None,
+        partner: p2_partner,
     });
 
     let state = match s.state {
@@ -432,4 +460,57 @@ pub fn map_standing(node: &StartGGStandingNode) -> Option<BracketStanding> {
         losses: None,
         seed: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn map_set_extracts_second_participant_as_partner_when_present() {
+        let node: StartGGSetNode = serde_json::from_value(json!({
+            "id": 9001,
+            "fullRoundText": "Winners Semifinal",
+            "round": 2,
+            "state": 2,
+            "slots": [
+                {
+                    "entrant": {
+                        "id": 100,
+                        "participants": [
+                            { "id": 1, "gamerTag": "Eipols", "prefix": "MEIGA" },
+                            { "id": 2, "gamerTag": "Pandipipas", "prefix": "MEIGA" }
+                        ]
+                    },
+                    "standing": { "stats": { "score": { "value": 2 } } }
+                },
+                {
+                    "entrant": {
+                        "id": 200,
+                        "participants": [
+                            { "id": 3, "gamerTag": "Skarr", "prefix": "MEIGA" }
+                        ]
+                    },
+                    "standing": { "stats": { "score": { "value": 1 } } }
+                }
+            ]
+        }))
+        .unwrap();
+
+        let mapped = map_set(&node);
+        let p1 = mapped.player1.unwrap();
+        assert_eq!(p1.gamertag, "Eipols");
+        assert_eq!(
+            p1.partner,
+            Some(BracketPartner {
+                id: "2".to_string(),
+                gamertag: "Pandipipas".to_string(),
+                team: Some("MEIGA".to_string()),
+            })
+        );
+        let p2 = mapped.player2.unwrap();
+        assert_eq!(p2.gamertag, "Skarr");
+        assert_eq!(p2.partner, None);
+    }
 }
