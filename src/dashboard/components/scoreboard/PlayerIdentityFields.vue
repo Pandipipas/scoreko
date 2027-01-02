@@ -3,6 +3,7 @@ import { computed } from 'vue';
 import { useNotify } from '../../composables/useNotify';
 import { usePlayerSide } from '../../composables/usePlayerSide';
 import { t } from '../../i18n';
+import { resolveCountryCode } from '@/shared/countries';
 import { getFlagSvgUrl } from '../../util/flags';
 import { getBannerCountryCode } from '../../util/scoreboard-banner';
 import { TOUR_DEMO_SCOREBOARD } from '../../util/tour-demo-data';
@@ -67,7 +68,7 @@ const displayedTeam = computed(() => {
 });
 
 const displayedCountry = computed(() => {
-  if (!isDemoActive.value) return player.countryOverride.value;
+  if (!isDemoActive.value) return resolveCountryCode(player.countryOverride.value);
   return isLeft.value ? TOUR_DEMO_SCOREBOARD.leftCountry : TOUR_DEMO_SCOREBOARD.rightCountry;
 });
 

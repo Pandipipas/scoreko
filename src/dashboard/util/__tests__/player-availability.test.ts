@@ -79,4 +79,26 @@ describe('player-availability helpers', () => {
     expect(getMatchAvailability(completed, index).status).toBe('completed');
     expect(getMatchAvailability(tbd, index).status).toBe('incomplete');
   });
+
+  it('detects busy conflicts involving duo partners', () => {
+    const ongoing = makeSet('duo-live', {
+      state: 'in_progress',
+      player1: { id: 'p1', gamertag: 'Solo_C' },
+      player2: {
+        id: 'p2',
+        gamertag: 'Duo3_P1',
+        partner: { id: 'p3', gamertag: 'Duo3_P2' },
+      },
+    });
+    const conflictingPending = makeSet('duo-next', {
+      state: 'pending',
+      player1: { id: 'p4', gamertag: 'Solo_A' },
+      player2: { id: 'p3', gamertag: 'Duo3_P2' },
+    });
+
+    const index = buildBusyPlayerIndex([ongoing, conflictingPending]);
+    const result = getMatchAvailability(conflictingPending, index);
+    expect(result.status).toBe('busy');
+    expect(result.conflicts[0]?.gamertag).toBe('Duo3_P2');
+  });
 });

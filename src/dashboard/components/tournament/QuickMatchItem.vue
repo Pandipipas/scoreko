@@ -3,7 +3,7 @@ import { computed, ref } from 'vue';
 import type { BracketSet } from '@/types';
 import { useBracketStore } from '../../stores/bracket';
 import { t } from '../../i18n';
-import { useMatchCoverage } from '../../composables/useMatchCoverage';
+import { formatBracketPlayerName, useMatchCoverage } from '../../composables/useMatchCoverage';
 import { getBusyTooltipParts, type MatchAvailabilityResult } from '../../util/player-availability';
 import MatchReportMenu from './MatchReportMenu.vue';
 import StationAssignMenu from './StationAssignMenu.vue';
@@ -93,10 +93,13 @@ const onMenuHide = (kind: QuickMenuKind) => {
         </span>
       </div>
 
-      <div class="queue-card__players ellipsis">
-        <span class="queue-card__gamertag">{{ match.player1?.gamertag || 'TBD' }}</span>
+      <div
+        class="queue-card__players ellipsis"
+        :title="`${formatBracketPlayerName(match.player1)} ${t('quickMatchVs')} ${formatBracketPlayerName(match.player2)}`"
+      >
+        <span class="queue-card__gamertag">{{ formatBracketPlayerName(match.player1) }}</span>
         <span class="queue-card__vs">{{ t('quickMatchVs') }}</span>
-        <span class="queue-card__gamertag">{{ match.player2?.gamertag || 'TBD' }}</span>
+        <span class="queue-card__gamertag">{{ formatBracketPlayerName(match.player2) }}</span>
       </div>
     </div>
 

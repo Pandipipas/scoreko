@@ -60,11 +60,14 @@ export function buildBusyPlayerIndex(
 
     const registerPlayer = (player: BracketPlayer | null) => {
       if (!player) return;
-      if (player.id) {
-        pushEntry(byId, player.id, entry);
-      }
-      if (player.gamertag) {
-        pushEntry(byTag, getCoreTag(player.gamertag), entry);
+      const entries = player.partner ? [player, player.partner] : [player];
+      for (const member of entries) {
+        if (member.id) {
+          pushEntry(byId, member.id, entry);
+        }
+        if (member.gamertag) {
+          pushEntry(byTag, getCoreTag(member.gamertag), entry);
+        }
       }
     };
 
@@ -82,25 +85,28 @@ const findConflictForPlayer = (
 ): BusyConflictInfo | null => {
   if (!player) return null;
 
-  const byIdMatches = player.id ? busyIndex.byId.get(player.id) : undefined;
-  const conflictById = byIdMatches?.find((e) => e.conflictingSetId !== currentSetId);
-  if (conflictById) {
-    return {
-      playerId: player.id,
-      gamertag: player.gamertag,
-      ...conflictById,
-    };
-  }
+  const entries = player.partner ? [player, player.partner] : [player];
+  for (const member of entries) {
+    const byIdMatches = member.id ? busyIndex.byId.get(member.id) : undefined;
+    const conflictById = byIdMatches?.find((e) => e.conflictingSetId !== currentSetId);
+    if (conflictById) {
+      return {
+        playerId: member.id,
+        gamertag: member.gamertag,
+        ...conflictById,
+      };
+    }
 
-  const coreTag = player.gamertag ? getCoreTag(player.gamertag) : '';
-  const byTagMatches = coreTag ? busyIndex.byTag.get(coreTag) : undefined;
-  const conflictByTag = byTagMatches?.find((e) => e.conflictingSetId !== currentSetId);
-  if (conflictByTag) {
-    return {
-      playerId: player.id,
-      gamertag: player.gamertag,
-      ...conflictByTag,
-    };
+    const coreTag = member.gamertag ? getCoreTag(member.gamertag) : '';
+    const byTagMatches = coreTag ? busyIndex.byTag.get(coreTag) : undefined;
+    const conflictByTag = byTagMatches?.find((e) => e.conflictingSetId !== currentSetId);
+    if (conflictByTag) {
+      return {
+        playerId: member.id,
+        gamertag: member.gamertag,
+        ...conflictByTag,
+      };
+    }
   }
 
   return null;

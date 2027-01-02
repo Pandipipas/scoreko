@@ -8,6 +8,7 @@ import {
 import {
   useMatchCoverage,
   buildMatchReport,
+  formatBracketPlayerName,
   type ReportScoreValue,
 } from '../../composables/useMatchCoverage';
 import { useNotify } from '../../composables/useNotify';
@@ -52,16 +53,16 @@ const filteredEntries = computed(() => {
     if (sourceFilter.value === 'local' && entry.source === 'remote') return false;
     if (sourceFilter.value === 'remote' && entry.source !== 'remote') return false;
     if (!q) return true;
-    const p1 = (entry.player1?.gamertag || '').toLowerCase();
-    const p2 = (entry.player2?.gamertag || '').toLowerCase();
+    const p1 = formatBracketPlayerName(entry.player1, '').toLowerCase();
+    const p2 = formatBracketPlayerName(entry.player2, '').toLowerCase();
     const round = (entry.fullRoundText || '').toLowerCase();
     return p1.includes(q) || p2.includes(q) || round.includes(q);
   });
 });
 
 const getWinnerName = (entry: ReportHistoryEntry): string => {
-  if (entry.winnerId === entry.player1?.id) return entry.player1.gamertag;
-  if (entry.winnerId === entry.player2?.id) return entry.player2.gamertag;
+  if (entry.winnerId === entry.player1?.id) return formatBracketPlayerName(entry.player1, 'P1');
+  if (entry.winnerId === entry.player2?.id) return formatBracketPlayerName(entry.player2, 'P2');
   return entry.winnerId;
 };
 
@@ -91,13 +92,13 @@ const editingSideRows = computed(() => {
     {
       playerIndex: 1 as const,
       slot: 'P1',
-      label: entry.player1?.gamertag || 'P1',
+      label: formatBracketPlayerName(entry.player1, 'P1'),
       score: editP1Score.value,
     },
     {
       playerIndex: 2 as const,
       slot: 'P2',
-      label: entry.player2?.gamertag || 'P2',
+      label: formatBracketPlayerName(entry.player2, 'P2'),
       score: editP2Score.value,
     },
   ];
@@ -339,7 +340,7 @@ const undoEntry = async (entry: ReportHistoryEntry, reloadToScoreboard: boolean)
                       'history-card__winner-name': entry.winnerId === entry.player1?.id,
                     }"
                   >
-                    {{ entry.player1?.gamertag || 'P1' }}
+                    {{ formatBracketPlayerName(entry.player1, 'P1') }}
                   </span>
                   <span class="history-card__vs">{{ t('quickMatchVs') }}</span>
                   <span
@@ -347,7 +348,7 @@ const undoEntry = async (entry: ReportHistoryEntry, reloadToScoreboard: boolean)
                       'history-card__winner-name': entry.winnerId === entry.player2?.id,
                     }"
                   >
-                    {{ entry.player2?.gamertag || 'P2' }}
+                    {{ formatBracketPlayerName(entry.player2, 'P2') }}
                   </span>
                 </div>
 

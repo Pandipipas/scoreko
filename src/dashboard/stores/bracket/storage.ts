@@ -1,6 +1,6 @@
 import { LS_KEYS } from '@/shared/constants';
 import { readJsonStorage, readStorage, removeStorage, writeStorage } from '@/shared/storage';
-import type { BracketSet, Schemas, StreamQueueItem } from '@/types';
+import type { BracketPartner, BracketSet, Schemas, StreamQueueItem } from '@/types';
 
 export interface SavedTournamentEntry {
   key: string;
@@ -19,6 +19,7 @@ export interface ReportHistoryPlayer {
   id: string;
   gamertag: string;
   team?: string;
+  partner?: BracketPartner;
 }
 
 export interface ReportHistoryEntry {

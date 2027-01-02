@@ -4,6 +4,7 @@ import { useScoreboardStore } from '../stores/scoreboard';
 import { usePlayersStore } from '../stores/players';
 import type { TournamentPlayersMap, TournamentSource } from '../stores/tournament-players';
 import type { Schemas } from '@/types';
+import { resolveCountryCode } from '@/shared/countries';
 import {
   CUSTOM_LEFT_PARTNER_ID,
   CUSTOM_LEFT_PLAYER_ID,
@@ -259,7 +260,7 @@ export function usePlayerSide(side: 'left' | 'right', slot: 'primary' | 'partner
   const countryChanged = computed(() => {
     const player = selectedPlayer.value;
     if (!player) return false;
-    return player.country !== countryOverride.value;
+    return resolveCountryCode(player.country) !== resolveCountryCode(countryOverride.value);
   });
 
   const pendingGamertag = computed(
@@ -291,7 +292,7 @@ export function usePlayerSide(side: 'left' | 'right', slot: 'primary' | 'partner
     const player = playersStore.players[id];
     if (!player) return;
     const nextTeam = player.team ?? '';
-    const nextCountry = player.country ?? '';
+    const nextCountry = resolveCountryCode(player.country);
     if ((!options?.preserveNonEmpty || !teamOverride.value) && teamOverride.value !== nextTeam) {
       teamOverride.value = nextTeam;
     }

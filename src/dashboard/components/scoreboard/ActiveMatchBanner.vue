@@ -7,12 +7,14 @@ import { useShortcutSettingsStore } from '../../stores/shortcut-settings';
 import { useNotify } from '../../composables/useNotify';
 import {
   buildMatchReport,
+  formatBracketPlayerName,
   isPlayer1OnLeft as checkPlayer1OnLeft,
   streamQueueSetToBracketSet,
   useMatchCoverage,
   type ReportScoreValue,
 } from '../../composables/useMatchCoverage';
 import { getIncompleteScoreWarning } from '../../util/match-format';
+import { resolveSidePartnerIdentity } from '../../util/scoreboard-banner';
 import { t } from '../../i18n';
 import KeycapHint from '../common/KeycapHint.vue';
 
@@ -27,12 +29,26 @@ const { coverMatchSet } = useMatchCoverage();
 
 const leftDisplayName = computed(() => {
   const sb = scoreboardStore.scoreboard;
-  return sb.leftNameOverride || playersStore.players[sb.leftPlayerId]?.gamertag || '';
+  const primary = sb.leftNameOverride || playersStore.players[sb.leftPlayerId]?.gamertag || '';
+  const partner = sb.leftDuoEnabled
+    ? resolveSidePartnerIdentity(sb.leftPartner, playersStore.players).name
+    : '';
+  return formatBracketPlayerName(
+    { gamertag: primary, partner: partner ? { gamertag: partner } : null },
+    '',
+  );
 });
 
 const rightDisplayName = computed(() => {
   const sb = scoreboardStore.scoreboard;
-  return sb.rightNameOverride || playersStore.players[sb.rightPlayerId]?.gamertag || '';
+  const primary = sb.rightNameOverride || playersStore.players[sb.rightPlayerId]?.gamertag || '';
+  const partner = sb.rightDuoEnabled
+    ? resolveSidePartnerIdentity(sb.rightPartner, playersStore.players).name
+    : '';
+  return formatBracketPlayerName(
+    { gamertag: primary, partner: partner ? { gamertag: partner } : null },
+    '',
+  );
 });
 
 const activeMatch = computed(() => bracketStore.activeMatch);
@@ -309,12 +325,18 @@ const stopCovering = () => {
           </div>
 
           <div class="active-bar__matchup">
-            <span class="active-bar__player ellipsis">
-              {{ activeMatch.player1?.gamertag || 'TBD' }}
+            <span
+              class="active-bar__player ellipsis"
+              :title="formatBracketPlayerName(activeMatch.player1)"
+            >
+              {{ formatBracketPlayerName(activeMatch.player1) }}
             </span>
             <span class="active-bar__vs">{{ t('quickMatchVs') }}</span>
-            <span class="active-bar__player ellipsis">
-              {{ activeMatch.player2?.gamertag || 'TBD' }}
+            <span
+              class="active-bar__player ellipsis"
+              :title="formatBracketPlayerName(activeMatch.player2)"
+            >
+              {{ formatBracketPlayerName(activeMatch.player2) }}
             </span>
           </div>
 
@@ -547,8 +569,8 @@ const stopCovering = () => {
                 @click="submitAutoReport('next')"
               >
                 <QTooltip class="glass-tooltip">
-                  {{ nextStreamQueueMatch.player1?.gamertag || 'TBD' }} vs
-                  {{ nextStreamQueueMatch.player2?.gamertag || 'TBD' }}
+                  {{ formatBracketPlayerName(nextStreamQueueMatch.player1) }} vs
+                  {{ formatBracketPlayerName(nextStreamQueueMatch.player2) }}
                 </QTooltip>
               </QBtn>
               <QBtn
@@ -635,7 +657,7 @@ const stopCovering = () => {
   font-size: 0.85rem;
   font-weight: 700;
   color: var(--text-base);
-  max-width: 180px;
+  max-width: 260px;
 }
 
 .active-bar__vs {

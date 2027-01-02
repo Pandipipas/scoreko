@@ -1,5 +1,6 @@
 import { ref, computed, type Ref } from 'vue';
 import { getGameFormatByGame } from '@/shared/characters';
+import { resolveCountryCode } from '@/shared/countries';
 import type { BracketPlayer, BracketSet, ImportedPlayer, Schemas, StreamQueueSet } from '@/types';
 import { useBracketStore } from '../stores/bracket';
 import { usePlayersStore } from '../stores/players';
@@ -20,6 +21,17 @@ export interface MatchReportPayload {
   winnerId: string | null;
   scoresCsv: string;
   isDq: boolean;
+}
+
+export function formatBracketPlayerName(
+  player:
+    { gamertag?: string | null; partner?: { gamertag?: string | null } | null } | null | undefined,
+  fallback = 'TBD',
+): string {
+  const primary = player?.gamertag?.trim() || '';
+  const partner = player?.partner?.gamertag?.trim() || '';
+  if (primary && partner) return `${primary} / ${partner}`;
+  return primary || partner || fallback;
 }
 
 export function buildMatchReport(
@@ -161,8 +173,8 @@ export function useMatchCoverage() {
     customId: string,
   ) => {
     const resolvedId = findBracketPlayerId(entry, playersStore, bracketStore.provider);
+    const existing = resolvedId ? playersStore.players[resolvedId] : undefined;
     if (resolvedId) {
-      const existing = playersStore.players[resolvedId];
       const missingTeam = !existing?.team?.trim() && Boolean(entry.team?.trim());
       const missingPlatformId =
         (bracketStore.provider === 'startgg' && !existing?.startggId && Boolean(entry.id)) ||
@@ -186,6 +198,7 @@ export function useMatchCoverage() {
       playerId: resolvedId || customId,
       nameOverride: resolvedId ? '' : entry.gamertag,
       teamOverride: resolvedId ? '' : (entry.team ?? ''),
+      countryOverride: resolveCountryCode(existing?.country),
     };
   };
 
@@ -215,10 +228,10 @@ export function useMatchCoverage() {
       newScoreboard.leftPlayerId = primary.playerId;
       newScoreboard.leftNameOverride = primary.nameOverride;
       newScoreboard.leftTeamOverride = primary.teamOverride;
-      newScoreboard.leftCountryOverride = '';
+      newScoreboard.leftCountryOverride = primary.countryOverride;
       newScoreboard.leftScore = 0;
       if (partner) {
-        newScoreboard.leftPartner = { ...partner, countryOverride: '' };
+        newScoreboard.leftPartner = { ...partner };
         newScoreboard.leftDuoEnabled = true;
       } else if (hasDuoEntrant) {
         newScoreboard.leftDuoEnabled = false;
@@ -227,10 +240,10 @@ export function useMatchCoverage() {
       newScoreboard.rightPlayerId = primary.playerId;
       newScoreboard.rightNameOverride = primary.nameOverride;
       newScoreboard.rightTeamOverride = primary.teamOverride;
-      newScoreboard.rightCountryOverride = '';
+      newScoreboard.rightCountryOverride = primary.countryOverride;
       newScoreboard.rightScore = 0;
       if (partner) {
-        newScoreboard.rightPartner = { ...partner, countryOverride: '' };
+        newScoreboard.rightPartner = { ...partner };
         newScoreboard.rightDuoEnabled = true;
       } else if (hasDuoEntrant) {
         newScoreboard.rightDuoEnabled = false;

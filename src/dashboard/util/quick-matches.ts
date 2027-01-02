@@ -137,7 +137,9 @@ export function matchesQuickSearch(
   if (!q) return true;
   const fields = [
     match.player1?.gamertag ?? '',
+    match.player1?.partner?.gamertag ?? '',
     match.player2?.gamertag ?? '',
+    match.player2?.partner?.gamertag ?? '',
     match.fullRoundText ?? '',
     extraLabel ?? '',
     stationLabel ?? '',

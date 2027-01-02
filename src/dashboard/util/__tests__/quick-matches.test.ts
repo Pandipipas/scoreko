@@ -146,4 +146,19 @@ describe('quick-matches helpers', () => {
     expect(result.find((r) => r.match.id === 'm1')?.stationName).toBe('Station 1');
     expect(result.find((r) => r.match.id === 'm2')?.stationName).toBe('Setup 4');
   });
+
+  it('matches partner gamertags in quick search', () => {
+    const duoMatch = makeMatch('m-duo', {
+      player1: { id: 's1', gamertag: 'Solo_C' },
+      player2: {
+        id: 'd1',
+        gamertag: 'Duo3_P1',
+        partner: { id: 'd2', gamertag: 'Duo3_P2' },
+      },
+    });
+
+    expect(matchesQuickSearch(duoMatch, 'duo3_p2')).toBe(true);
+    expect(matchesQuickSearch(duoMatch, 'duo3_p1')).toBe(true);
+    expect(matchesQuickSearch(duoMatch, 'unknown')).toBe(false);
+  });
 });

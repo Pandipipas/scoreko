@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import type { BracketSet } from '@/types';
-import { useCoverMatch } from '../../composables/useMatchCoverage';
+import { formatBracketPlayerName, useCoverMatch } from '../../composables/useMatchCoverage';
 import { useBracketStore } from '../../stores/bracket';
 import { getIncompleteScoreWarning, resolveMatchFormat } from '../../util/match-format';
 import { t } from '../../i18n';
@@ -126,7 +126,7 @@ const handleSubmit = () => {
             <div class="report-player-card__identity">
               <span class="report-player-card__slot">{{ row.slot }}</span>
               <span class="report-player-card__name ellipsis">
-                {{ row.getPlayer()?.gamertag || row.fallback }}
+                {{ formatBracketPlayerName(row.getPlayer(), row.fallback) }}
               </span>
             </div>
 

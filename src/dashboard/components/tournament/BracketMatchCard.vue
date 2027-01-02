@@ -4,7 +4,7 @@ import type { BracketSet } from '@/types';
 import { useBracketStore } from '../../stores/bracket';
 import { t } from '../../i18n';
 import { useConfirmDialog } from '../../composables/useConfirmDialog';
-import { useMatchCoverage } from '../../composables/useMatchCoverage';
+import { formatBracketPlayerName, useMatchCoverage } from '../../composables/useMatchCoverage';
 import { getBusyTooltipParts, type MatchAvailabilityResult } from '../../util/player-availability';
 import MatchReportMenu from './MatchReportMenu.vue';
 import StationAssignMenu from './StationAssignMenu.vue';
@@ -348,8 +348,8 @@ const promptResetMatch = async () => {
           ),
         }"
       >
-        <span class="gamertag-text ellipsis" :title="match.player1?.gamertag || 'TBD'">
-          {{ match.player1?.gamertag || 'TBD' }}
+        <span class="gamertag-text ellipsis" :title="formatBracketPlayerName(match.player1)">
+          {{ formatBracketPlayerName(match.player1) }}
         </span>
         <span
           v-if="match.state === 'completed' && match.player1?.score != null"
@@ -369,8 +369,8 @@ const promptResetMatch = async () => {
           ),
         }"
       >
-        <span class="gamertag-text ellipsis" :title="match.player2?.gamertag || 'TBD'">
-          {{ match.player2?.gamertag || 'TBD' }}
+        <span class="gamertag-text ellipsis" :title="formatBracketPlayerName(match.player2)">
+          {{ formatBracketPlayerName(match.player2) }}
         </span>
         <span
           v-if="match.state === 'completed' && match.player2?.score != null"
@@ -430,8 +430,8 @@ const promptResetMatch = async () => {
           class="row items-center justify-between player-row q-px-sm q-py-xs no-wrap"
           :class="{ 'text-weight-bold': match.winnerId === match.player1?.id }"
         >
-          <div class="gamertag-text ellipsis">
-            {{ match.player1?.gamertag || 'TBD' }}
+          <div class="gamertag-text ellipsis" :title="formatBracketPlayerName(match.player1)">
+            {{ formatBracketPlayerName(match.player1) }}
           </div>
           <div
             v-if="match.state === 'completed' && match.player1?.score != null"
@@ -447,8 +447,8 @@ const promptResetMatch = async () => {
           class="row items-center justify-between player-row q-px-sm q-py-xs no-wrap"
           :class="{ 'text-weight-bold': match.winnerId === match.player2?.id }"
         >
-          <div class="gamertag-text ellipsis">
-            {{ match.player2?.gamertag || 'TBD' }}
+          <div class="gamertag-text ellipsis" :title="formatBracketPlayerName(match.player2)">
+            {{ formatBracketPlayerName(match.player2) }}
           </div>
           <div
             v-if="match.state === 'completed' && match.player2?.score != null"

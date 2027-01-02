@@ -1,13 +1,24 @@
 import { computed, type ComputedRef, type Ref } from 'vue';
 import { LS_KEYS } from '@/shared/constants';
 import { writeJsonStorage } from '@/shared/storage';
-import type { BracketSet } from '@/types';
+import type { BracketPlayer, BracketSet } from '@/types';
 import {
   MAX_REPORT_HISTORY_ENTRIES,
   buildScoresCsvFromMatch,
   type AttachedBracket,
   type ReportHistoryEntry,
+  type ReportHistoryPlayer,
 } from './storage';
+
+const toHistoryPlayer = (player: BracketPlayer | null | undefined): ReportHistoryPlayer | null =>
+  player
+    ? {
+        id: player.id,
+        gamertag: player.gamertag,
+        team: player.team,
+        ...(player.partner ? { partner: { ...player.partner } } : {}),
+      }
+    : null;
 
 export interface ReportHistoryContext {
   allReportHistory: Ref<Record<string, ReportHistoryEntry[]>>;
@@ -49,20 +60,8 @@ export function createReportHistoryHelpers(ctx: ReportHistoryContext) {
           fullRoundText: remote.fullRoundText || local.fullRoundText,
           winnerId: remote.winnerId || local.winnerId,
           scoresCsv: remoteCsv || local.scoresCsv,
-          player1: remote.player1
-            ? {
-                id: remote.player1.id,
-                gamertag: remote.player1.gamertag,
-                team: remote.player1.team,
-              }
-            : local.player1,
-          player2: remote.player2
-            ? {
-                id: remote.player2.id,
-                gamertag: remote.player2.gamertag,
-                team: remote.player2.team,
-              }
-            : local.player2,
+          player1: toHistoryPlayer(remote.player1) ?? local.player1,
+          player2: toHistoryPlayer(remote.player2) ?? local.player2,
         });
       } else {
         merged.push({ ...local, source: 'local' });
@@ -80,12 +79,8 @@ export function createReportHistoryHelpers(ctx: ReportHistoryContext) {
           provider: prov,
           matchId: m.id,
           fullRoundText: m.fullRoundText || '',
-          player1: m.player1
-            ? { id: m.player1.id, gamertag: m.player1.gamertag, team: m.player1.team }
-            : null,
-          player2: m.player2
-            ? { id: m.player2.id, gamertag: m.player2.gamertag, team: m.player2.team }
-            : null,
+          player1: toHistoryPlayer(m.player1),
+          player2: toHistoryPlayer(m.player2),
           winnerId: m.winnerId,
           scoresCsv: buildScoresCsvFromMatch(m),
           reportedAt: m.completedAt ? m.completedAt * 1000 : 0,
@@ -112,12 +107,8 @@ export function createReportHistoryHelpers(ctx: ReportHistoryContext) {
       provider: prov,
       matchId,
       fullRoundText: match?.fullRoundText || '',
-      player1: match?.player1
-        ? { id: match.player1.id, gamertag: match.player1.gamertag, team: match.player1.team }
-        : null,
-      player2: match?.player2
-        ? { id: match.player2.id, gamertag: match.player2.gamertag, team: match.player2.team }
-        : null,
+      player1: toHistoryPlayer(match?.player1),
+      player2: toHistoryPlayer(match?.player2),
       winnerId,
       scoresCsv: scoresCsv || '',
       reportedAt: Date.now(),

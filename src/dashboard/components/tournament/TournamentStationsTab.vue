@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue';
 import type { BracketSet, TournamentStation } from '@/types';
 import { useBracketStore } from '../../stores/bracket';
 import { useConfirmDialog } from '../../composables/useConfirmDialog';
-import { useMatchCoverage } from '../../composables/useMatchCoverage';
+import { formatBracketPlayerName, useMatchCoverage } from '../../composables/useMatchCoverage';
 import { t } from '../../i18n';
 
 defineOptions({ name: 'TournamentStationsTab' });
@@ -336,11 +336,11 @@ const occupiedCount = computed(() => {
             </div>
             <div class="station-match-box q-pa-xs">
               <div class="text-body2 text-weight-medium ellipsis">
-                {{ assignedMatch.player1?.gamertag || 'TBD' }}
+                {{ formatBracketPlayerName(assignedMatch.player1) }}
               </div>
               <div class="text-caption text-primary text-weight-bold">vs</div>
               <div class="text-body2 text-weight-medium ellipsis">
-                {{ assignedMatch.player2?.gamertag || 'TBD' }}
+                {{ formatBracketPlayerName(assignedMatch.player2) }}
               </div>
             </div>
           </template>
@@ -392,7 +392,8 @@ const occupiedCount = computed(() => {
               >
                 <QItemSection>
                   <QItemLabel class="ellipsis text-weight-medium">
-                    {{ m.player1?.gamertag || 'TBD' }} vs {{ m.player2?.gamertag || 'TBD' }}
+                    {{ formatBracketPlayerName(m.player1) }} vs
+                    {{ formatBracketPlayerName(m.player2) }}
                   </QItemLabel>
                   <QItemLabel caption class="ellipsis text-grey-5">
                     {{ m.fullRoundText }}

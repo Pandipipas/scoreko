@@ -2,7 +2,11 @@
 import { computed, ref, onMounted } from 'vue';
 import type { StreamQueueItem, StreamQueueSet } from '@/types';
 import { useBracketStore } from '../../stores/bracket';
-import { streamQueueSetToBracketSet, useMatchCoverage } from '../../composables/useMatchCoverage';
+import {
+  formatBracketPlayerName,
+  streamQueueSetToBracketSet,
+  useMatchCoverage,
+} from '../../composables/useMatchCoverage';
 import { t } from '../../i18n';
 
 defineOptions({ name: 'TournamentStreamQueueTab' });
@@ -30,7 +34,7 @@ const assignableSets = computed(() =>
     .filter((m) => m.state !== 'completed' && Boolean(m.player1?.id && m.player2?.id))
     .map((m) => ({
       value: m.id,
-      label: `${m.player1?.gamertag || 'TBD'} vs ${m.player2?.gamertag || 'TBD'} — ${m.fullRoundText}`,
+      label: `${formatBracketPlayerName(m.player1)} vs ${formatBracketPlayerName(m.player2)} — ${m.fullRoundText}`,
     })),
 );
 
@@ -326,7 +330,7 @@ const coverQueueSet = (set: StreamQueueSet) => {
                       set.player1.team
                     }}</span>
                     <span class="gamertag-text ellipsis text-weight-medium">
-                      {{ set.player1?.gamertag || 'TBD' }}
+                      {{ formatBracketPlayerName(set.player1) }}
                     </span>
                   </div>
                 </div>
@@ -339,7 +343,7 @@ const coverQueueSet = (set: StreamQueueSet) => {
                       set.player2.team
                     }}</span>
                     <span class="gamertag-text ellipsis text-weight-medium">
-                      {{ set.player2?.gamertag || 'TBD' }}
+                      {{ formatBracketPlayerName(set.player2) }}
                     </span>
                   </div>
                 </div>

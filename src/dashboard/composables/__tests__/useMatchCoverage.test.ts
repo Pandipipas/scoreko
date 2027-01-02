@@ -1,7 +1,12 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
 import type { BracketSet, Schemas } from '@/types';
-import { buildMatchReport, isPlayer1OnLeft, findBracketPlayerId } from '../useMatchCoverage';
+import {
+  buildMatchReport,
+  formatBracketPlayerName,
+  isPlayer1OnLeft,
+  findBracketPlayerId,
+} from '../useMatchCoverage';
 
 const sampleMatch: Pick<BracketSet, 'player1' | 'player2'> = {
   player1: { id: 'entrant-1', gamertag: 'Daigo', team: 'BST' },
@@ -166,5 +171,20 @@ describe('useMatchCoverage helpers', () => {
       scoresCsv: '2-1',
       isDq: false,
     });
+  });
+
+  it('formats solo and duo bracket player names with fallback', () => {
+    expect(formatBracketPlayerName({ gamertag: 'Solo_C' })).toBe('Solo_C');
+    expect(
+      formatBracketPlayerName({
+        gamertag: 'Duo3_P1',
+        partner: { gamertag: 'Duo3_P2' },
+      }),
+    ).toBe('Duo3_P1 / Duo3_P2');
+    expect(formatBracketPlayerName({ gamertag: 'Solo_A', partner: { gamertag: '  ' } })).toBe(
+      'Solo_A',
+    );
+    expect(formatBracketPlayerName(null)).toBe('TBD');
+    expect(formatBracketPlayerName(undefined, 'P1')).toBe('P1');
   });
 });
