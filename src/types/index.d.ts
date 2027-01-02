@@ -65,11 +65,18 @@ export interface BracketSet {
   completedAt?: number;
 }
 
+export interface BracketPartner {
+  id: string;
+  gamertag: string;
+  team?: string;
+}
+
 export interface BracketPlayer {
   id: string;
   gamertag: string;
   team?: string;
   score?: number | string | null;
+  partner?: BracketPartner;
 }
 
 export interface TournamentStreamOption {

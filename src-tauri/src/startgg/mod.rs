@@ -135,6 +135,15 @@ pub struct BracketPhaseGroup {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct BracketPartner {
+    pub id: String,
+    pub gamertag: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BracketPlayer {
     pub id: String,
     pub gamertag: String,
@@ -142,6 +151,8 @@ pub struct BracketPlayer {
     pub team: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub score: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partner: Option<BracketPartner>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -130,4 +130,41 @@ describe('useMatchCoverage helpers', () => {
       findBracketPlayerId({ id: 'unknown-id', gamertag: 'Unknown' }, mockPlayersStore, 'startgg'),
     ).toBeNull();
   });
+
+  it('keeps swapped 2v2 side detection accurate even after rotating partner into primary slot', () => {
+    const duoMatch: Pick<BracketSet, 'player1' | 'player2'> = {
+      player1: {
+        id: 'p1',
+        gamertag: 'Eipols',
+        team: 'MEIGA',
+        partner: { id: 'p2', gamertag: 'Pandipipas', team: 'MEIGA' },
+      },
+      player2: {
+        id: 'p3',
+        gamertag: 'Skarr',
+        team: 'MEIGA',
+        partner: { id: 'p4', gamertag: 'Partner4', team: 'MEIGA' },
+      },
+    };
+
+    const swappedAndRotated = isPlayer1OnLeft(
+      duoMatch,
+      {
+        leftPlayerId: '__custom_left_player__',
+        rightPlayerId: '__custom_right_player__',
+        leftNameOverride: 'Partner4',
+        rightNameOverride: 'Pandipipas',
+      },
+      {},
+      'startgg',
+    );
+    expect(swappedAndRotated).toBe(false);
+
+    const report = buildMatchReport(duoMatch, 2, 1, 'startgg');
+    expect(report).toEqual({
+      winnerId: 'p1',
+      scoresCsv: '2-1',
+      isDq: false,
+    });
+  });
 });
