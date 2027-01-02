@@ -7,6 +7,7 @@ import { readStorageSnapshot, syncStateWithReplicant } from './store-sync';
 import { LS_KEYS } from '@/shared/constants';
 import { readJsonStorage } from '@/shared/storage';
 import { computeMergedPlayerPreview, getCoreTag, normalizePlayerRecord } from '@/shared/players';
+import { useScoreboardStore } from './scoreboard';
 import {
   pruneExpiredTournamentPlayers,
   getPlayerTournaments,
@@ -263,8 +264,33 @@ export const usePlayersStore = defineStore('players', () => {
     if (!changed) return;
 
     players.value = next;
+    const scoreboardStore = useScoreboardStore();
+    const curSb = scoreboardStore.scoreboard;
+    let nextSb = curSb;
+    let sbChanged = false;
+
     for (const { targetId, validSourceIds } of tournamentMerges) {
       mergeTournamentPlayers(targetId, validSourceIds);
+      const sourceSet = new Set(validSourceIds);
+      if (sourceSet.has(nextSb.leftPlayerId)) {
+        nextSb = { ...nextSb, leftPlayerId: targetId };
+        sbChanged = true;
+      }
+      if (sourceSet.has(nextSb.rightPlayerId)) {
+        nextSb = { ...nextSb, rightPlayerId: targetId };
+        sbChanged = true;
+      }
+      if (sourceSet.has(nextSb.leftPartner.playerId)) {
+        nextSb = { ...nextSb, leftPartner: { ...nextSb.leftPartner, playerId: targetId } };
+        sbChanged = true;
+      }
+      if (sourceSet.has(nextSb.rightPartner.playerId)) {
+        nextSb = { ...nextSb, rightPartner: { ...nextSb.rightPartner, playerId: targetId } };
+        sbChanged = true;
+      }
+    }
+    if (sbChanged) {
+      scoreboardStore.setScoreboard(nextSb);
     }
   };
 
@@ -365,6 +391,15 @@ export const usePlayersStore = defineStore('players', () => {
     })),
   );
 
+  const normalizedGamertags = computed(() => {
+    const tags = new Set<string>();
+    for (const player of Object.values(players.value)) {
+      const normalized = player.gamertag.trim().toLowerCase();
+      if (normalized) tags.add(normalized);
+    }
+    return tags;
+  });
+
   const getPinnedTournamentKeys = (): Set<string> => {
     const keys = new Set<string>();
     const candidate =
@@ -424,6 +459,7 @@ export const usePlayersStore = defineStore('players', () => {
     isTournamentOnly,
     getPlayerTournaments: playerTournaments,
     rows,
+    normalizedGamertags,
     upsertPlayer,
     removePlayer,
     bulkRemovePlayers,

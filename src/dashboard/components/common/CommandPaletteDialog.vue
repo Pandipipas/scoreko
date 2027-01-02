@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { installedPacksRevision } from '@/bridge/characters';
+import { getGameFormatByGame } from '@/shared/characters';
+import { useConfirmDialog } from '../../composables/useConfirmDialog';
 import { useNotify } from '../../composables/useNotify';
 import { useDashboardUi } from '../../composables/useDashboardUi';
 import { t } from '../../i18n';
@@ -18,6 +21,7 @@ const bracketStore = useBracketStore();
 const scoreboardStore = useScoreboardStore();
 const shortcutSettingsStore = useShortcutSettingsStore();
 const ux = useDashboardUi();
+const { confirmAction } = useConfirmDialog();
 const { notifyInfo } = useNotify();
 
 const query = ref('');
@@ -35,8 +39,10 @@ const scrollSelectedIntoView = () => {
 };
 
 const allItems = computed<CommandPaletteItem[]>(() => {
-  const activeShortcut = (action: 'swapSides' | 'resetScores' | 'openReport') =>
-    shortcutSettingsStore.shortcutsEnabled ? shortcutSettingsStore.shortcuts[action] : '';
+  void installedPacksRevision.value;
+  const activeShortcut = (
+    action: 'swapSides' | 'resetScores' | 'clearScoreboard' | 'openReport',
+  ) => (shortcutSettingsStore.shortcutsEnabled ? shortcutSettingsStore.shortcuts[action] : '');
   const items: CommandPaletteItem[] = [
     {
       id: 'nav-dashboard',
@@ -69,7 +75,18 @@ const allItems = computed<CommandPaletteItem[]>(() => {
       id: 'nav-packs',
       label: t('menuPacks'),
       subtitle: '/packs',
-      keywords: ['characters', 'renders', 'games', 'personajes', 'juegos'],
+      keywords: [
+        'characters',
+        'renders',
+        'games',
+        'assists',
+        'kameos',
+        'tag',
+        'duo',
+        'personajes',
+        'juegos',
+        'asistencias',
+      ],
       category: 'navigation',
       icon: 'sports_esports',
       action: () => void router.push('/packs'),
@@ -145,6 +162,27 @@ const allItems = computed<CommandPaletteItem[]>(() => {
       },
     },
     {
+      id: 'scoreboard-clear',
+      label: t('commandPaletteClearScoreboard'),
+      keywords: ['clear', 'clean', 'empty', 'limpiar', 'vaciar', 'marcador'],
+      category: 'scoreboard',
+      icon: 'cleaning_services',
+      shortcut: activeShortcut('clearScoreboard'),
+      action: () => {
+        void (async () => {
+          const confirmed = await confirmAction({
+            title: t('scoreboardClear'),
+            message: t('scoreboardClearConfirm'),
+            destructive: true,
+          });
+          if (!confirmed) return;
+          scoreboardStore.clearAll();
+          bracketStore.setActiveMatch(null);
+          notifyInfo(t('scoreboardCleared'));
+        })();
+      },
+    },
+    {
       id: 'help-guide',
       label: t('commandPaletteOpenGuide'),
       keywords: ['help', 'shortcuts', 'tutorial', 'ayuda', 'guia'],
@@ -183,6 +221,56 @@ const allItems = computed<CommandPaletteItem[]>(() => {
       action: () => ux.openAbout('general'),
     },
   ];
+
+  const activeGameFormat = getGameFormatByGame(scoreboardStore.scoreboard.game);
+  if (activeGameFormat.charactersPerSide >= 2) {
+    items.push(
+      {
+        id: 'scoreboard-swap-left-slots',
+        label: t('commandPaletteSwapLeftSlots'),
+        keywords: ['swap', 'rotate', 'tag', 'order', 'left', 'intercambiar', 'orden', 'izquierda'],
+        category: 'scoreboard',
+        icon: 'swap_vert',
+        action: () => {
+          scoreboardStore.swapSideSlots('left');
+        },
+      },
+      {
+        id: 'scoreboard-swap-right-slots',
+        label: t('commandPaletteSwapRightSlots'),
+        keywords: ['swap', 'rotate', 'tag', 'order', 'right', 'intercambiar', 'orden', 'derecha'],
+        category: 'scoreboard',
+        icon: 'swap_vert',
+        action: () => {
+          scoreboardStore.swapSideSlots('right');
+        },
+      },
+    );
+  }
+  if (activeGameFormat.maxPlayersPerSide >= 2) {
+    items.push(
+      {
+        id: 'scoreboard-toggle-left-duo',
+        label: t('commandPaletteToggleLeftDuo'),
+        keywords: ['duo', '2p', '1p', 'solo', 'partner', 'left', 'izquierda'],
+        category: 'scoreboard',
+        icon: 'groups',
+        action: () => {
+          scoreboardStore.setSideDuoEnabled('left', !scoreboardStore.scoreboard.leftDuoEnabled);
+        },
+      },
+      {
+        id: 'scoreboard-toggle-right-duo',
+        label: t('commandPaletteToggleRightDuo'),
+        keywords: ['duo', '2p', '1p', 'solo', 'partner', 'right', 'derecha'],
+        category: 'scoreboard',
+        icon: 'groups',
+        action: () => {
+          scoreboardStore.setSideDuoEnabled('right', !scoreboardStore.scoreboard.rightDuoEnabled);
+        },
+      },
+    );
+  }
 
   if (bracketStore.activeMatch) {
     items.push({

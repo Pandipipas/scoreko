@@ -81,7 +81,7 @@ src/
 
 2. Open your skin directly in a browser with sample tournament data and a skin override, without OBS or the backend:
 
-   - Scoreboard: `http://localhost:5173/graphics/scoreboard/main.html?preview=sample&skin=<your-skin-id>`
+   - Scoreboard: `http://localhost:5173/graphics/scoreboard/main.html?preview=sample&skin=<your-skin-id>` (add `&sampleMode=2v2` or `&sampleMode=1v2` to preview duo layouts)
    - Commentary: `http://localhost:5173/graphics/commentary/main.html?preview=sample&skin=<your-skin-id>`
 
 3. You can also test inside the full app (`npm run app:dev`) by opening the **Graphics** tab, selecting your skin from the dropdown, toggling **Sample Match Preview**, and checking all four preview backdrops (**Checker**, **Dark**, **Light**, **Chroma**) in both **Focus** and **Full** modes.
@@ -147,6 +147,12 @@ const { fit } = useFitText({
 ```
 
 Check existing skins under `src/graphics/scoreboard/skins/` for complete reference implementations.
+
+`useScoreboardOverlay()` also exposes game-format helpers for tag, assist, and duo games:
+
+- `leftCharacter` / `rightCharacter` and `leftCharacters` / `rightCharacters` (full tag roster per side)
+- `leftAssist` / `rightAssist` (exclusive assist slug, e.g. Mortal Kombat 1 Kameos)
+- `leftDuoEnabled` / `rightDuoEnabled`, `leftPartnerName` / `rightPartnerName`, `leftPartnerTeam` / `rightPartnerTeam`, `leftPartnerCountry` / `rightPartnerCountry`, `leftPartnerFlagUrl` / `rightPartnerFlagUrl`, `leftHasSharedTeam` / `rightHasSharedTeam`, and structured `leftPlayers` / `rightPlayers` (`OverlaySidePlayer[]`) arrays for 2v2 / 1v2 games like 2XKO.
 
 ### Step 3 — Register the Async Loader
 
@@ -227,19 +233,28 @@ Check existing skins under `src/graphics/commentary/skins/` for complete referen
 
 ### `useScoreboardOverlay(options?)`
 
-| Property / Ref                             | Type                        | Notes                                                   |
-| :----------------------------------------- | :-------------------------- | :------------------------------------------------------ |
-| `leftName` / `rightName`                   | `ComputedRef<string>`       | Override name, then player gamertag, then fallback      |
-| `leftTeam` / `rightTeam`                   | `ComputedRef<string>`       | Sponsor/team prefix (empty string when unset)           |
-| `leftCountry` / `rightCountry`             | `ComputedRef<string>`       | ISO country code or name override                       |
-| `leftFlagUrl` / `rightFlagUrl`             | `Ref<string>`               | Lazy-loaded 4:3 SVG URL from `flag-icons` (cached)      |
-| `leftScore` / `rightScore`                 | `ComputedRef<number>`       | Current score (`0..99`)                                 |
-| `leftBracketStatus` / `rightBracketStatus` | `ComputedRef<string>`       | Usually `'W'`, `'L'`, or `''`                           |
-| `leftScoreChange` / `rightScoreChange`     | `Ref<'up' \| 'down' \| ''>` | Transient directional pulse when a score changes        |
-| `leftCharacter` / `rightCharacter`         | `ComputedRef<string>`       | Selected character slug (if using installed Game Packs) |
-| `roundText`                                | `ComputedRef<string>`       | Current round label (falls back to `'Round'`)           |
-| `game`                                     | `ComputedRef<string>`       | Active game name                                        |
-| `scoreboard` / `players` / `samplePreview` | Reactive refs / boolean     | Raw replicant snapshots and preview-mode flag           |
+| Property / Ref                               | Type                               | Notes                                                                    |
+| :------------------------------------------- | :--------------------------------- | :----------------------------------------------------------------------- |
+| `leftName` / `rightName`                     | `ComputedRef<string>`              | Override name, then player gamertag, then fallback                       |
+| `leftTeam` / `rightTeam`                     | `ComputedRef<string>`              | Sponsor/team prefix (empty string when unset)                            |
+| `leftCountry` / `rightCountry`               | `ComputedRef<string>`              | ISO country code or name override                                        |
+| `leftFlagUrl` / `rightFlagUrl`               | `Ref<string>`                      | Lazy-loaded 4:3 SVG URL from `flag-icons` (cached)                       |
+| `leftScore` / `rightScore`                   | `ComputedRef<number>`              | Current score (`0..99`)                                                  |
+| `leftBracketStatus` / `rightBracketStatus`   | `ComputedRef<string>`              | Usually `'W'`, `'L'`, or `''`                                            |
+| `leftScoreChange` / `rightScoreChange`       | `Ref<'up' \| 'down' \| ''>`        | Transient directional pulse when a score changes                         |
+| `leftCharacter` / `rightCharacter`           | `ComputedRef<string>`              | Primary character slug (when using installed Game Packs)                 |
+| `leftCharacters` / `rightCharacters`         | `ComputedRef<string[]>`            | All selected character slugs on each side (primary + tag slots)          |
+| `leftAssist` / `rightAssist`                 | `ComputedRef<string>`              | Selected assist slug (e.g. Mortal Kombat 1 Kameo)                        |
+| `leftDuoEnabled` / `rightDuoEnabled`         | `ComputedRef<boolean>`             | True when 2-player (Duo) mode is active on that side                     |
+| `leftPartnerName` / `rightPartnerName`       | `ComputedRef<string>`              | Teammate override name or gamertag (empty when Duo is off or unset)      |
+| `leftPartnerTeam` / `rightPartnerTeam`       | `ComputedRef<string>`              | Teammate sponsor/team prefix (empty when partner name is unset)          |
+| `leftPartnerCountry` / `rightPartnerCountry` | `ComputedRef<string>`              | Teammate ISO country code or name override                               |
+| `leftPartnerFlagUrl` / `rightPartnerFlagUrl` | `Ref<string>`                      | Lazy-loaded 4:3 SVG flag URL for the teammate                            |
+| `leftHasSharedTeam` / `rightHasSharedTeam`   | `ComputedRef<boolean>`             | True when primary and partner share the same team prefix                 |
+| `leftPlayers` / `rightPlayers`               | `ComputedRef<OverlaySidePlayer[]>` | Structured array of active players on each side (1 entry solo, 2 in duo) |
+| `roundText`                                  | `ComputedRef<string>`              | Current round label (falls back to `'Round'`)                            |
+| `game`                                       | `ComputedRef<string>`              | Active game name                                                         |
+| `scoreboard` / `players` / `samplePreview`   | Reactive refs / boolean            | Raw replicant snapshots and preview-mode flag                            |
 
 ### `useCommentaryOverlay(options?)`
 

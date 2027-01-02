@@ -74,6 +74,9 @@ const getPackDisplaySize = (pack: PackRegistryEntry) => {
   const diskBytes = isInstalled(pack.id) ? packRegistry.getPackDiskSize(pack.id) : null;
   return formatPackBytes(diskBytes ?? pack.totalSizeBytes);
 };
+
+const getPackAssistPlural = (pack: PackRegistryEntry): string =>
+  packRegistry.resolveLocalizedAssistLabel(pack.assistLabel).plural;
 </script>
 
 <template>
@@ -257,6 +260,10 @@ const getPackDisplaySize = (pack: PackRegistryEntry) => {
             >
             <span class="text-grey-7">·</span>
             <span>{{ pack.characterCount }} {{ t('packsManifestCharacters') }}</span>
+            <template v-if="pack.assistCount && pack.assistCount > 0">
+              <span class="text-grey-7">·</span>
+              <span>{{ pack.assistCount }} {{ getPackAssistPlural(pack) }}</span>
+            </template>
             <span class="text-grey-7">·</span>
             <span>{{ getPackDisplaySize(pack) }}</span>
           </QItemLabel>

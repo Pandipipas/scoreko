@@ -6,6 +6,13 @@
  * and run json-schema-to-typescript to regenerate this file.
  */
 
+export interface ScoreboardPartner {
+	playerId: string;
+	nameOverride: string;
+	teamOverride: string;
+	countryOverride: string;
+};
+
 export interface Scoreboard {
 	leftPlayerId: string;
 	rightPlayerId: string;
@@ -17,6 +24,14 @@ export interface Scoreboard {
 	rightCountryOverride: string;
 	leftCharacter: string;
 	rightCharacter: string;
+	leftSecondaryCharacters: string[];
+	rightSecondaryCharacters: string[];
+	leftAssist: string;
+	rightAssist: string;
+	leftDuoEnabled: boolean;
+	rightDuoEnabled: boolean;
+	leftPartner: ScoreboardPartner;
+	rightPartner: ScoreboardPartner;
 	leftScore: number;
 	rightScore: number;
 	round: string;

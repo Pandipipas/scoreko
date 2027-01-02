@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, inject, onMounted, ref, watch } from 'vue';
+import { installedPacksRevision } from '@/bridge/characters';
+import { getGameFormatByGame } from '@/shared/characters';
 import { LS_KEYS } from '@/shared/constants';
 import { readStorage, writeStorage } from '@/shared/storage';
+import { CHARACTER_GAME_KEY } from '../../composables/useCharacterGame';
 import { useDashboardUi } from '../../composables/useDashboardUi';
 import { t } from '../../i18n';
 import { useScoreboardStore } from '../../stores/scoreboard';
@@ -11,12 +14,34 @@ import {
   type BracketSideValue,
 } from '../../util/bracket-round';
 import { detectGrandFinalStage } from '../../util/match-format';
+import { formatSideSlotTag } from '../../util/scoreboard-banner';
 import { TOUR_DEMO_BRACKET } from '../../util/tour-demo-data';
 
 defineOptions({ name: 'BracketPanel' });
 
 const scoreboardStore = useScoreboardStore();
 const ux = useDashboardUi();
+const characterGame = inject(CHARACTER_GAME_KEY, null);
+
+const supportsDuo = computed(() => {
+  if (characterGame) return characterGame.supportsDuo.value;
+  void installedPacksRevision.value;
+  return getGameFormatByGame(scoreboardStore.scoreboard.game).maxPlayersPerSide > 1;
+});
+
+const leftDuoActive = computed(
+  () => supportsDuo.value && scoreboardStore.scoreboard.leftDuoEnabled,
+);
+const rightDuoActive = computed(
+  () => supportsDuo.value && scoreboardStore.scoreboard.rightDuoEnabled,
+);
+
+const leftGfLabel = computed(
+  () => `${formatSideSlotTag('left', leftDuoActive.value, rightDuoActive.value)} (W)`,
+);
+const rightGfLabel = computed(
+  () => `${formatSideSlotTag('right', leftDuoActive.value, rightDuoActive.value)} (W)`,
+);
 
 const stageOptions = computed(() => [
   { label: t('bracketStageNone'), value: '' },
@@ -251,7 +276,7 @@ const resetBracketRound = () => {
               :class="{ 'is-active': scoreboardStore.scoreboard.leftBracketStatus === 'W' }"
               @click="scoreboardStore.setGrandFinalsAdvantage('left')"
             >
-              <span>P1 (W)</span>
+              <span>{{ leftGfLabel }}</span>
               <QTooltip class="glass-tooltip">
                 {{ t('activeMatchLeft') }} · {{ t('bannerWinnersBadgeTooltip') }}
               </QTooltip>
@@ -262,7 +287,7 @@ const resetBracketRound = () => {
               :class="{ 'is-active': scoreboardStore.scoreboard.rightBracketStatus === 'W' }"
               @click="scoreboardStore.setGrandFinalsAdvantage('right')"
             >
-              <span>P2 (W)</span>
+              <span>{{ rightGfLabel }}</span>
               <QTooltip class="glass-tooltip">
                 {{ t('activeMatchRight') }} · {{ t('bannerWinnersBadgeTooltip') }}
               </QTooltip>

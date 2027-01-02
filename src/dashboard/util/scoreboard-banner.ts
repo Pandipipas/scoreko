@@ -1,4 +1,5 @@
 import { resolveCountryCode } from '@/shared/countries';
+import type { Schemas } from '@/types';
 import type { PackRegistryEntry } from '@/types/packs';
 
 export interface BannerPalette {
@@ -80,4 +81,35 @@ export function getBannerCountryCode(
   const fromOverride = resolveCountryCode(overrideCountry ?? undefined);
   if (fromOverride) return fromOverride;
   return resolveCountryCode(playerCountry ?? undefined);
+}
+
+export function getSidePlayerNumbers(
+  side: 'left' | 'right',
+  leftDuo: boolean,
+): { primary: number; secondary: number } {
+  const primary = side === 'left' ? 1 : leftDuo ? 3 : 2;
+  return { primary, secondary: primary + 1 };
+}
+
+export function formatSideSlotTag(
+  side: 'left' | 'right',
+  leftDuo: boolean,
+  rightDuo: boolean,
+): string {
+  const { primary, secondary } = getSidePlayerNumbers(side, leftDuo);
+  const isDuo = side === 'left' ? leftDuo : rightDuo;
+  return isDuo ? `P${primary} / P${secondary}` : `P${primary}`;
+}
+
+export function resolveSidePartnerIdentity(
+  partner: Schemas.ScoreboardPartner | undefined,
+  players: Schemas.Players,
+): { name: string; team: string; country: string } {
+  if (!partner) return { name: '', team: '', country: '' };
+  const record = partner.playerId ? players[partner.playerId] : undefined;
+  return {
+    name: partner.nameOverride.trim() || record?.gamertag?.trim() || '',
+    team: partner.teamOverride.trim() || record?.team?.trim() || '',
+    country: getBannerCountryCode(partner.countryOverride, record?.country),
+  };
 }

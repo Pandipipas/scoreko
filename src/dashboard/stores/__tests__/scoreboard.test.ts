@@ -2,7 +2,12 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { useScoreboardStore } from '../scoreboard';
-import { CUSTOM_LEFT_PLAYER_ID, CUSTOM_RIGHT_PLAYER_ID } from '../../composables/usePlayerSide';
+import {
+  CUSTOM_LEFT_PARTNER_ID,
+  CUSTOM_LEFT_PLAYER_ID,
+  CUSTOM_RIGHT_PARTNER_ID,
+  CUSTOM_RIGHT_PLAYER_ID,
+} from '../../composables/usePlayerSide';
 
 describe('useScoreboardStore', () => {
   beforeEach(() => {
@@ -260,6 +265,201 @@ describe('useScoreboardStore', () => {
       expect(store.scoreboard.rightBracketStatus).toBe('L');
       expect(store.scoreboard.round).toBe('Grand Final');
       expect(store.scoreboard.game).toBe('Street Fighter 6');
+    });
+  });
+
+  describe('assists, tag teams, and duo mode', () => {
+    it('updates secondary tag characters, assists, and partner fields', () => {
+      const store = useScoreboardStore();
+
+      store.updateCharacterAt('left', 0, 'ahri');
+      store.updateCharacterAt('left', 1, 'ekko');
+      store.updateAssist('left', 'kung-lao');
+      store.setSideDuoEnabled('left', true);
+      store.updatePartnerField('left', 'playerId', 'partner-1');
+      store.updatePartnerField('left', 'nameOverride', 'Dekillsage');
+      store.updatePartnerField('left', 'teamOverride', 'FLY');
+      store.updatePartnerField('left', 'countryOverride', 'US');
+
+      expect(store.scoreboard.leftCharacter).toBe('ahri');
+      expect(store.scoreboard.leftSecondaryCharacters).toEqual(['ekko']);
+      expect(store.scoreboard.leftAssist).toBe('kung-lao');
+      expect(store.scoreboard.leftDuoEnabled).toBe(true);
+      expect(store.scoreboard.leftPartner).toEqual({
+        playerId: 'partner-1',
+        nameOverride: 'Dekillsage',
+        teamOverride: 'FLY',
+        countryOverride: 'US',
+      });
+    });
+
+    it('swaps asymmetric 1v2 duo sides, tag characters, assists, and custom partner IDs', () => {
+      const store = useScoreboardStore();
+
+      store.setScoreboard({
+        leftPlayerId: CUSTOM_LEFT_PLAYER_ID,
+        rightPlayerId: 'solo-player',
+        leftNameOverride: 'SonicFox',
+        rightNameOverride: 'Wawa',
+        leftCharacter: 'ahri',
+        rightCharacter: 'darius',
+        leftSecondaryCharacters: ['ekko'],
+        rightSecondaryCharacters: ['yasuo'],
+        leftAssist: 'sub-zero',
+        rightAssist: 'ferra',
+        leftDuoEnabled: true,
+        rightDuoEnabled: false,
+        leftPartner: {
+          playerId: CUSTOM_LEFT_PARTNER_ID,
+          nameOverride: 'Dekillsage',
+          teamOverride: 'FLY',
+          countryOverride: 'US',
+        },
+        rightPartner: {
+          playerId: '',
+          nameOverride: '',
+          teamOverride: '',
+          countryOverride: '',
+        },
+        leftScore: 2,
+        rightScore: 1,
+        game: '2XKO',
+      });
+
+      store.swapPlayers();
+
+      expect(store.scoreboard.leftDuoEnabled).toBe(false);
+      expect(store.scoreboard.rightDuoEnabled).toBe(true);
+      expect(store.scoreboard.leftCharacter).toBe('darius');
+      expect(store.scoreboard.rightCharacter).toBe('ahri');
+      expect(store.scoreboard.leftSecondaryCharacters).toEqual(['yasuo']);
+      expect(store.scoreboard.rightSecondaryCharacters).toEqual(['ekko']);
+      expect(store.scoreboard.leftAssist).toBe('ferra');
+      expect(store.scoreboard.rightAssist).toBe('sub-zero');
+      expect(store.scoreboard.rightPartner).toEqual({
+        playerId: CUSTOM_RIGHT_PARTNER_ID,
+        nameOverride: 'Dekillsage',
+        teamOverride: 'FLY',
+        countryOverride: 'US',
+      });
+    });
+
+    it('swaps slot order within a side for both tag 1P and duo 2P', () => {
+      const store = useScoreboardStore();
+
+      store.setScoreboard({
+        leftPlayerId: 'p1a',
+        leftNameOverride: 'Alpha',
+        leftCharacter: 'ahri',
+        leftSecondaryCharacters: ['ekko'],
+        leftDuoEnabled: false,
+      });
+
+      store.swapSideSlots('left');
+      expect(store.scoreboard.leftCharacter).toBe('ekko');
+      expect(store.scoreboard.leftSecondaryCharacters).toEqual(['ahri']);
+      expect(store.scoreboard.leftPlayerId).toBe('p1a');
+
+      store.setScoreboard({
+        leftPlayerId: 'p1a',
+        leftNameOverride: 'Alpha',
+        leftCharacter: 'ahri',
+        leftSecondaryCharacters: ['ekko'],
+        leftDuoEnabled: true,
+        leftPartner: {
+          playerId: CUSTOM_LEFT_PARTNER_ID,
+          nameOverride: 'Beta',
+          teamOverride: 'T2',
+          countryOverride: 'ES',
+        },
+      });
+
+      store.swapSideSlots('left');
+
+      expect(store.scoreboard.leftCharacter).toBe('ekko');
+      expect(store.scoreboard.leftSecondaryCharacters).toEqual(['ahri']);
+      expect(store.scoreboard.leftPlayerId).toBe(CUSTOM_LEFT_PLAYER_ID);
+      expect(store.scoreboard.leftNameOverride).toBe('Beta');
+      expect(store.scoreboard.leftPartner.playerId).toBe('p1a');
+      expect(store.scoreboard.leftPartner.nameOverride).toBe('Alpha');
+    });
+
+    it('normalizes partial or malformed payloads and clamps updateCharacterAt bounds', () => {
+      const store = useScoreboardStore();
+
+      store.setScoreboard({
+        leftSecondaryCharacters: ['a', 123, 'b', 'c', 'overflow'] as unknown as string[],
+        rightSecondaryCharacters: 'not-an-array' as unknown as string[],
+        leftPartner: null as unknown as typeof store.scoreboard.leftPartner,
+        rightPartner: {
+          playerId: 'p2',
+          nameOverride: 42,
+        } as unknown as typeof store.scoreboard.rightPartner,
+      });
+
+      expect(store.scoreboard.leftSecondaryCharacters).toEqual(['a', '', 'b']);
+      expect(store.scoreboard.rightSecondaryCharacters).toEqual([]);
+      expect(store.scoreboard.leftPartner).toEqual({
+        playerId: '',
+        nameOverride: '',
+        teamOverride: '',
+        countryOverride: '',
+      });
+      expect(store.scoreboard.rightPartner).toEqual({
+        playerId: 'p2',
+        nameOverride: '',
+        teamOverride: '',
+        countryOverride: '',
+      });
+
+      store.updateCharacterAt('right', 2, 'vegeta');
+      expect(store.scoreboard.rightSecondaryCharacters).toEqual(['', 'vegeta']);
+      store.updateCharacterAt('right', 4, 'ignored');
+      expect(store.scoreboard.rightSecondaryCharacters).toEqual(['', 'vegeta']);
+    });
+
+    it('clears partner, tag characters, and assists while keeping duo toggle active', () => {
+      const store = useScoreboardStore();
+
+      store.setScoreboard({
+        leftPlayerId: 'p1',
+        leftCharacter: 'ahri',
+        leftSecondaryCharacters: ['ekko'],
+        leftAssist: 'sub-zero',
+        leftDuoEnabled: true,
+        leftPartner: {
+          playerId: 'p2',
+          nameOverride: 'Partner',
+          teamOverride: 'T1',
+          countryOverride: 'FR',
+        },
+      });
+
+      store.clearSide('left');
+
+      expect(store.scoreboard.leftCharacter).toBe('');
+      expect(store.scoreboard.leftSecondaryCharacters).toEqual([]);
+      expect(store.scoreboard.leftAssist).toBe('');
+      expect(store.scoreboard.leftPartner.playerId).toBe('');
+      expect(store.scoreboard.leftDuoEnabled).toBe(true);
+    });
+
+    it('rotates 3v3 tag characters when swapSideSlots is called in solo mode', () => {
+      const store = useScoreboardStore();
+
+      store.setScoreboard({
+        leftCharacter: 'goku',
+        leftSecondaryCharacters: ['vegeta', 'gohan'],
+        leftDuoEnabled: false,
+      });
+
+      store.swapSideSlots('left');
+      expect(store.scoreboard.leftCharacter).toBe('vegeta');
+      expect(store.scoreboard.leftSecondaryCharacters).toEqual(['gohan', 'goku']);
+
+      store.swapSideSlots('left');
+      expect(store.scoreboard.leftCharacter).toBe('gohan');
+      expect(store.scoreboard.leftSecondaryCharacters).toEqual(['goku', 'vegeta']);
     });
   });
 });

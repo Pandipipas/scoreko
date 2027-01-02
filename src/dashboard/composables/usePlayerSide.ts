@@ -4,10 +4,20 @@ import { useScoreboardStore } from '../stores/scoreboard';
 import { usePlayersStore } from '../stores/players';
 import type { TournamentPlayersMap, TournamentSource } from '../stores/tournament-players';
 import type { Schemas } from '@/types';
+import {
+  CUSTOM_LEFT_PARTNER_ID,
+  CUSTOM_LEFT_PLAYER_ID,
+  CUSTOM_RIGHT_PARTNER_ID,
+  CUSTOM_RIGHT_PLAYER_ID,
+} from '@/shared/constants';
 import { useCountryFilter } from './useCountryFilter';
 
-export const CUSTOM_LEFT_PLAYER_ID = '__custom_left_player__';
-export const CUSTOM_RIGHT_PLAYER_ID = '__custom_right_player__';
+export {
+  CUSTOM_LEFT_PARTNER_ID,
+  CUSTOM_LEFT_PLAYER_ID,
+  CUSTOM_RIGHT_PARTNER_ID,
+  CUSTOM_RIGHT_PLAYER_ID,
+};
 
 export interface PlayerSelectOption {
   value: string;
@@ -70,18 +80,13 @@ export const buildPrioritizedPlayerOptions = (
   });
 };
 
-// Share sorted options and gamertag lookup across left/right PlayerSidePanel instances.
+// Share sorted options across left/right PlayerSidePanel instances.
 let cachedOptionsKey: {
   players: Schemas.Players;
   tournamentPlayers: TournamentPlayersMap;
   slug: string | null;
   provider: TournamentSource | null;
   result: PlayerSelectOption[];
-} | null = null;
-
-let cachedGamertagsKey: {
-  players: Schemas.Players;
-  result: Set<string>;
 } | null = null;
 
 const getCachedPrioritizedPlayerOptions = (
@@ -101,19 +106,6 @@ const getCachedPrioritizedPlayerOptions = (
   }
   const result = buildPrioritizedPlayerOptions(players, tournamentPlayers, { slug, provider });
   cachedOptionsKey = { players, tournamentPlayers, slug, provider, result };
-  return result;
-};
-
-const getCachedNormalizedGamertags = (players: Schemas.Players): Set<string> => {
-  if (cachedGamertagsKey && cachedGamertagsKey.players === players) {
-    return cachedGamertagsKey.result;
-  }
-  const result = new Set<string>();
-  for (const player of Object.values(players)) {
-    const normalized = normalizeName(player.gamertag || '');
-    if (normalized) result.add(normalized);
-  }
-  cachedGamertagsKey = { players, result };
   return result;
 };
 
@@ -137,43 +129,55 @@ const createPlayerId = (name: string, players: Schemas.Players): string => {
   return candidate;
 };
 
-export function usePlayerSide(side: 'left' | 'right') {
+export function usePlayerSide(side: 'left' | 'right', slot: 'primary' | 'partner' = 'primary') {
   const bracketStore = useBracketStore();
   const scoreboardStore = useScoreboardStore();
   const playersStore = usePlayersStore();
 
   const isLeft = side === 'left';
-  const CUSTOM_ID = isLeft ? CUSTOM_LEFT_PLAYER_ID : CUSTOM_RIGHT_PLAYER_ID;
+  const isPartner = slot === 'partner';
+  const CUSTOM_ID = isPartner
+    ? isLeft
+      ? CUSTOM_LEFT_PARTNER_ID
+      : CUSTOM_RIGHT_PARTNER_ID
+    : isLeft
+      ? CUSTOM_LEFT_PLAYER_ID
+      : CUSTOM_RIGHT_PLAYER_ID;
 
-  const playerId = computed({
-    get: () =>
-      isLeft ? scoreboardStore.scoreboard.leftPlayerId : scoreboardStore.scoreboard.rightPlayerId,
-    set: (v) => scoreboardStore.updatePlayerField(side, 'PlayerId', v),
-  });
+  const createSlotFieldComputed = (
+    primaryField: 'PlayerId' | 'NameOverride' | 'TeamOverride' | 'CountryOverride',
+    partnerField: keyof Schemas.ScoreboardPartner,
+  ) =>
+    computed({
+      get: () => {
+        const sb = scoreboardStore.scoreboard;
+        if (isPartner) {
+          return isLeft ? sb.leftPartner[partnerField] : sb.rightPartner[partnerField];
+        }
+        const key = (isLeft ? `left${primaryField}` : `right${primaryField}`) as
+          | 'leftPlayerId'
+          | 'rightPlayerId'
+          | 'leftNameOverride'
+          | 'rightNameOverride'
+          | 'leftTeamOverride'
+          | 'rightTeamOverride'
+          | 'leftCountryOverride'
+          | 'rightCountryOverride';
+        return sb[key];
+      },
+      set: (value: string) => {
+        if (isPartner) {
+          scoreboardStore.updatePartnerField(side, partnerField, value);
+        } else {
+          scoreboardStore.updatePlayerField(side, primaryField, value);
+        }
+      },
+    });
 
-  const nameOverride = computed({
-    get: () =>
-      isLeft
-        ? scoreboardStore.scoreboard.leftNameOverride
-        : scoreboardStore.scoreboard.rightNameOverride,
-    set: (v) => scoreboardStore.updatePlayerField(side, 'NameOverride', v),
-  });
-
-  const teamOverride = computed({
-    get: () =>
-      isLeft
-        ? scoreboardStore.scoreboard.leftTeamOverride
-        : scoreboardStore.scoreboard.rightTeamOverride,
-    set: (v) => scoreboardStore.updatePlayerField(side, 'TeamOverride', v),
-  });
-
-  const countryOverride = computed({
-    get: () =>
-      isLeft
-        ? scoreboardStore.scoreboard.leftCountryOverride
-        : scoreboardStore.scoreboard.rightCountryOverride,
-    set: (v) => scoreboardStore.updatePlayerField(side, 'CountryOverride', v),
-  });
+  const playerId = createSlotFieldComputed('PlayerId', 'playerId');
+  const nameOverride = createSlotFieldComputed('NameOverride', 'nameOverride');
+  const teamOverride = createSlotFieldComputed('TeamOverride', 'teamOverride');
+  const countryOverride = createSlotFieldComputed('CountryOverride', 'countryOverride');
 
   const filter = ref('');
   const inputValue = ref('');
@@ -228,8 +232,6 @@ export function usePlayerSide(side: 'left' | 'right') {
 
   const selectedPlayer = computed(() => playersStore.players[playerId.value]);
 
-  const normalizedGamertags = computed(() => getCachedNormalizedGamertags(playersStore.players));
-
   const getPlayerLabel = (id: string): string => {
     if (!id) return '';
     if (id === CUSTOM_ID) return nameOverride.value;
@@ -239,7 +241,7 @@ export function usePlayerSide(side: 'left' | 'right') {
 
   const playerExistsByGamertag = (name: string): boolean => {
     const normalized = normalizeName(name);
-    return Boolean(normalized) && normalizedGamertags.value.has(normalized);
+    return Boolean(normalized) && playersStore.normalizedGamertags.has(normalized);
   };
 
   const displayName = computed(() => nameOverride.value || getPlayerLabel(playerId.value));

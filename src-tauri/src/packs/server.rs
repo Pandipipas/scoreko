@@ -100,16 +100,16 @@ pub async fn serve_pack_asset(packs_dir: &Path, raw_path: &str) -> Response {
 
     if let Some(mime) = mime_type {
         if mime.starts_with("image/") {
-            // Only character portraits cascade to hero -> logo -> silhouette;
+            // Only roster portraits cascade to hero -> logo -> silhouette;
             // missing pack-root assets (ingame, hero, header, logo) return 404
             // so the dashboard can fall back cleanly.
             let mut parts = trimmed.split('/').filter(|part| !part.is_empty());
             let pack_id = parts.next();
-            let is_character_asset = parts.next() == Some("characters")
+            let is_roster_asset = matches!(parts.next(), Some("characters" | "assists"))
                 && parts.next().is_some()
                 && parts.next().is_none();
 
-            if is_character_asset {
+            if is_roster_asset {
                 return serve_character_fallback(&resolved_packs_dir, pack_id).await;
             }
         }
@@ -329,6 +329,30 @@ mod tests {
 
         let res_403_encoded = serve_pack_asset(&packs_dir, "sf6/%2e%2e/%2e%2e/secret.webp").await;
         assert_eq!(res_403_encoded.status(), StatusCode::FORBIDDEN);
+
+        let _ = std::fs::remove_dir_all(&packs_dir);
+    }
+
+    #[tokio::test]
+    async fn serves_assist_assets_independently_from_character_assets() {
+        let packs_dir = create_temp_packs_dir("assists_serving");
+        let mk1_chars = packs_dir.join("mk1").join("characters");
+        let mk1_assists = packs_dir.join("mk1").join("assists");
+        std::fs::create_dir_all(&mk1_chars).unwrap();
+        std::fs::create_dir_all(&mk1_assists).unwrap();
+
+        std::fs::write(mk1_chars.join("sub-zero.webp"), b"playable-sub-zero").unwrap();
+        std::fs::write(mk1_assists.join("sub-zero.webp"), b"kameo-sub-zero").unwrap();
+
+        let char_res = serve_pack_asset(&packs_dir, "mk1/characters/sub-zero.webp").await;
+        assert_eq!(char_res.status(), StatusCode::OK);
+        let char_body = to_bytes(char_res.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(&char_body[..], b"playable-sub-zero");
+
+        let assist_res = serve_pack_asset(&packs_dir, "mk1/assists/sub-zero.webp").await;
+        assert_eq!(assist_res.status(), StatusCode::OK);
+        let assist_body = to_bytes(assist_res.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(&assist_body[..], b"kameo-sub-zero");
 
         let _ = std::fs::remove_dir_all(&packs_dir);
     }

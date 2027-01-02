@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tracing::warn;
 
 use crate::packs::validation::{validate_character_slug, validate_pack_id_in_dir};
-use crate::packs::{sha256_hex, PackIntegrityReport, PackManifest};
+use crate::packs::{sha256_hex, PackCharacter, PackIntegrityReport, PackManifest};
 
 fn now_epoch_ms() -> u64 {
     SystemTime::now()
@@ -47,85 +47,23 @@ pub async fn dir_size_bytes(dir: &Path) -> u64 {
         .unwrap_or(0)
 }
 
-fn inspect_pack_sync(packs_dir: &Path, pack_id: &str) -> PackIntegrityReport {
-    let checked_at_ms = now_epoch_ms();
-
-    if !validate_pack_id_in_dir(pack_id, packs_dir) {
-        warn!("Integrity check failed: invalid packId '{}'", pack_id);
-        return PackIntegrityReport {
-            pack_id: pack_id.to_string(),
-            valid: false,
-            manifest_valid: false,
-            checked_characters: 0,
-            missing_files: Vec::new(),
-            corrupted_files: vec!["invalid packId".to_string()],
-            disk_size_bytes: 0,
-            checked_at_ms,
-        };
-    }
-
-    let pack_dir = packs_dir.join(pack_id);
-    let disk_size_bytes = dir_size_bytes_sync(&pack_dir);
-    let manifest_path = pack_dir.join("manifest.json");
-
-    if std::fs::metadata(&manifest_path).is_err() {
-        return PackIntegrityReport {
-            pack_id: pack_id.to_string(),
-            valid: false,
-            manifest_valid: false,
-            checked_characters: 0,
-            missing_files: vec!["manifest.json".to_string()],
-            corrupted_files: Vec::new(),
-            disk_size_bytes,
-            checked_at_ms,
-        };
-    }
-
-    let raw_manifest = match std::fs::read_to_string(&manifest_path) {
-        Ok(raw) => raw,
-        Err(_) => {
-            return PackIntegrityReport {
-                pack_id: pack_id.to_string(),
-                valid: false,
-                manifest_valid: false,
-                checked_characters: 0,
-                missing_files: Vec::new(),
-                corrupted_files: vec!["manifest.json".to_string()],
-                disk_size_bytes,
-                checked_at_ms,
-            };
-        }
-    };
-
-    let manifest: PackManifest = match serde_json::from_str(&raw_manifest) {
-        Ok(m) => m,
-        Err(_) => {
-            return PackIntegrityReport {
-                pack_id: pack_id.to_string(),
-                valid: false,
-                manifest_valid: false,
-                checked_characters: 0,
-                missing_files: Vec::new(),
-                corrupted_files: vec!["manifest.json".to_string()],
-                disk_size_bytes,
-                checked_at_ms,
-            };
-        }
-    };
-
-    let chars_dir = pack_dir.join("characters");
-    let mut missing_files = Vec::new();
-    let mut corrupted_files = Vec::new();
-
-    for character in &manifest.characters {
+fn inspect_roster_entries(
+    entries: &[PackCharacter],
+    entries_dir: &Path,
+    rel_prefix: &str,
+    slug_label: &str,
+    missing_files: &mut Vec<String>,
+    corrupted_files: &mut Vec<String>,
+) {
+    for character in entries {
         if !validate_character_slug(&character.slug) {
-            corrupted_files.push(format!("invalid character slug: {}", character.slug));
+            corrupted_files.push(format!("invalid {} slug: {}", slug_label, character.slug));
             continue;
         }
-        let main_rel = format!("characters/{}.webp", character.slug);
-        let thumb_rel = format!("characters/{}-thumb.webp", character.slug);
-        let char_path = chars_dir.join(format!("{}.webp", character.slug));
-        let thumb_path = chars_dir.join(format!("{}-thumb.webp", character.slug));
+        let main_rel = format!("{}/{}.webp", rel_prefix, character.slug);
+        let thumb_rel = format!("{}/{}-thumb.webp", rel_prefix, character.slug);
+        let char_path = entries_dir.join(format!("{}.webp", character.slug));
+        let thumb_path = entries_dir.join(format!("{}-thumb.webp", character.slug));
 
         let mut char_has_issue = false;
         let mut main_size: u64 = 0;
@@ -194,6 +132,103 @@ fn inspect_pack_sync(packs_dir: &Path, pack_id: &str) -> PackIntegrityReport {
             }
         }
     }
+}
+
+fn invalid_report(
+    pack_id: &str,
+    missing_files: Vec<String>,
+    corrupted_files: Vec<String>,
+    disk_size_bytes: u64,
+    checked_at_ms: u64,
+) -> PackIntegrityReport {
+    PackIntegrityReport {
+        pack_id: pack_id.to_string(),
+        valid: false,
+        manifest_valid: false,
+        checked_characters: 0,
+        checked_assists: 0,
+        missing_files,
+        corrupted_files,
+        disk_size_bytes,
+        checked_at_ms,
+    }
+}
+
+fn inspect_pack_sync(packs_dir: &Path, pack_id: &str) -> PackIntegrityReport {
+    let checked_at_ms = now_epoch_ms();
+
+    if !validate_pack_id_in_dir(pack_id, packs_dir) {
+        warn!("Integrity check failed: invalid packId '{}'", pack_id);
+        return invalid_report(
+            pack_id,
+            Vec::new(),
+            vec!["invalid packId".to_string()],
+            0,
+            checked_at_ms,
+        );
+    }
+
+    let pack_dir = packs_dir.join(pack_id);
+    let disk_size_bytes = dir_size_bytes_sync(&pack_dir);
+    let manifest_path = pack_dir.join("manifest.json");
+
+    if std::fs::metadata(&manifest_path).is_err() {
+        return invalid_report(
+            pack_id,
+            vec!["manifest.json".to_string()],
+            Vec::new(),
+            disk_size_bytes,
+            checked_at_ms,
+        );
+    }
+
+    let raw_manifest = match std::fs::read_to_string(&manifest_path) {
+        Ok(raw) => raw,
+        Err(_) => {
+            return invalid_report(
+                pack_id,
+                Vec::new(),
+                vec!["manifest.json".to_string()],
+                disk_size_bytes,
+                checked_at_ms,
+            );
+        }
+    };
+
+    let manifest: PackManifest = match serde_json::from_str(&raw_manifest) {
+        Ok(m) => m,
+        Err(_) => {
+            return invalid_report(
+                pack_id,
+                Vec::new(),
+                vec!["manifest.json".to_string()],
+                disk_size_bytes,
+                checked_at_ms,
+            );
+        }
+    };
+
+    let chars_dir = pack_dir.join("characters");
+    let assists_dir = pack_dir.join("assists");
+    let mut missing_files = Vec::new();
+    let mut corrupted_files = Vec::new();
+
+    inspect_roster_entries(
+        &manifest.characters,
+        &chars_dir,
+        "characters",
+        "character",
+        &mut missing_files,
+        &mut corrupted_files,
+    );
+    inspect_roster_entries(
+        &manifest.assists,
+        &assists_dir,
+        "assists",
+        "assist",
+        &mut missing_files,
+        &mut corrupted_files,
+    );
 
     let valid = missing_files.is_empty() && corrupted_files.is_empty();
 
@@ -202,6 +237,7 @@ fn inspect_pack_sync(packs_dir: &Path, pack_id: &str) -> PackIntegrityReport {
         valid,
         manifest_valid: true,
         checked_characters: manifest.characters.len(),
+        checked_assists: manifest.assists.len(),
         missing_files,
         corrupted_files,
         disk_size_bytes,
@@ -215,15 +251,14 @@ pub async fn inspect_pack(packs_dir: &Path, pack_id: &str) -> PackIntegrityRepor
     let fallback_pack_id = pack_id_owned.clone();
     tokio::task::spawn_blocking(move || inspect_pack_sync(&packs_dir, &pack_id_owned))
         .await
-        .unwrap_or_else(|_| PackIntegrityReport {
-            pack_id: fallback_pack_id,
-            valid: false,
-            manifest_valid: false,
-            checked_characters: 0,
-            missing_files: Vec::new(),
-            corrupted_files: vec!["integrity check task failed".to_string()],
-            disk_size_bytes: 0,
-            checked_at_ms: now_epoch_ms(),
+        .unwrap_or_else(|_| {
+            invalid_report(
+                &fallback_pack_id,
+                Vec::new(),
+                vec!["integrity check task failed".to_string()],
+                0,
+                now_epoch_ms(),
+            )
         })
 }
 
@@ -280,6 +315,8 @@ mod tests {
                 start: "#111111".to_string(),
                 end: "#222222".to_string(),
             },
+            format: None,
+            assist_label: None,
             default_pair: None,
             characters: vec![PackCharacter {
                 name: "Ryu".to_string(),
@@ -289,6 +326,7 @@ mod tests {
                 sha256: Some(sha256_hex(ryu_bytes)),
                 thumb_sha256: Some(sha256_hex(ryu_thumb_bytes)),
             }],
+            assists: vec![],
         };
 
         std::fs::write(
@@ -340,6 +378,8 @@ mod tests {
                 start: "#111111".to_string(),
                 end: "#222222".to_string(),
             },
+            format: None,
+            assist_label: None,
             default_pair: None,
             characters: vec![
                 PackCharacter {
@@ -367,6 +407,7 @@ mod tests {
                     thumb_sha256: None,
                 },
             ],
+            assists: vec![],
         };
 
         std::fs::write(
@@ -400,6 +441,8 @@ mod tests {
                 start: "#111111".to_string(),
                 end: "#222222".to_string(),
             },
+            format: None,
+            assist_label: None,
             default_pair: None,
             characters: vec![PackCharacter {
                 name: "Evil".to_string(),
@@ -409,6 +452,7 @@ mod tests {
                 sha256: None,
                 thumb_sha256: None,
             }],
+            assists: vec![],
         };
         std::fs::write(
             pack_dir.join("manifest.json"),
@@ -422,6 +466,74 @@ mod tests {
             .corrupted_files
             .iter()
             .any(|entry| entry.contains("../evil")));
+
+        let _ = std::fs::remove_dir_all(&packs_dir);
+    }
+
+    #[tokio::test]
+    async fn verifies_assists_separately_even_when_slugs_match_playable_characters() {
+        let packs_dir = create_temp_packs_dir("assists-integrity");
+        let pack_dir = packs_dir.join("mk1");
+        let chars_dir = pack_dir.join("characters");
+        let assists_dir = pack_dir.join("assists");
+        std::fs::create_dir_all(&chars_dir).unwrap();
+        std::fs::create_dir_all(&assists_dir).unwrap();
+
+        let sub_char_bytes = b"sub-zero-playable-bytes";
+        let sub_assist_bytes = b"sub-zero-kameo-bytes";
+        std::fs::write(chars_dir.join("sub-zero.webp"), sub_char_bytes).unwrap();
+        std::fs::write(assists_dir.join("sub-zero.webp"), sub_assist_bytes).unwrap();
+
+        let manifest = PackManifest {
+            id: "mk1".to_string(),
+            name: "Mortal Kombat 1".to_string(),
+            game_version: "1.0.0".to_string(),
+            palette: PackPalette {
+                start: "#d97706".to_string(),
+                end: "#dc2626".to_string(),
+            },
+            format: None,
+            assist_label: None,
+            default_pair: None,
+            characters: vec![PackCharacter {
+                name: "Sub-Zero".to_string(),
+                slug: "sub-zero".to_string(),
+                dlc: Some(false),
+                size_bytes: sub_char_bytes.len() as u64,
+                sha256: Some(sha256_hex(sub_char_bytes)),
+                thumb_sha256: None,
+            }],
+            assists: vec![
+                PackCharacter {
+                    name: "Sub-Zero".to_string(),
+                    slug: "sub-zero".to_string(),
+                    dlc: Some(false),
+                    size_bytes: sub_assist_bytes.len() as u64,
+                    sha256: Some(sha256_hex(sub_assist_bytes)),
+                    thumb_sha256: None,
+                },
+                PackCharacter {
+                    name: "Ferra".to_string(),
+                    slug: "ferra".to_string(),
+                    dlc: Some(true),
+                    size_bytes: 50,
+                    sha256: Some(sha256_hex(b"ferra")),
+                    thumb_sha256: None,
+                },
+            ],
+        };
+        std::fs::write(
+            pack_dir.join("manifest.json"),
+            serde_json::to_string_pretty(&manifest).unwrap(),
+        )
+        .unwrap();
+
+        let report = inspect_pack(&packs_dir, "mk1").await;
+        assert!(!report.valid);
+        assert_eq!(report.checked_characters, 1);
+        assert_eq!(report.checked_assists, 2);
+        assert_eq!(report.missing_files, vec!["assists/ferra.webp"]);
+        assert!(report.corrupted_files.is_empty());
 
         let _ = std::fs::remove_dir_all(&packs_dir);
     }

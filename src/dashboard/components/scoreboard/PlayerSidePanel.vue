@@ -2,19 +2,21 @@
 import { computed, inject, ref, watch } from 'vue';
 import { CHARACTER_GAME_KEY } from '../../composables/useCharacterGame';
 import { useDashboardUi } from '../../composables/useDashboardUi';
-import { useNotify } from '../../composables/useNotify';
-import { usePlayerSide } from '../../composables/usePlayerSide';
 import { useTourDemoAssets } from '../../composables/useTourDemoAssets';
 import { t } from '../../i18n';
 import { useBracketStore } from '../../stores/bracket';
+import { usePlayersStore } from '../../stores/players';
 import { useScoreboardStore } from '../../stores/scoreboard';
 import { useShortcutSettingsStore } from '../../stores/shortcut-settings';
-import { getFlagSvgUrl } from '../../util/flags';
-import { getSideMatchProgress, getBannerCountryCode } from '../../util/scoreboard-banner';
+import {
+  formatSideSlotTag,
+  getSideMatchProgress,
+  getSidePlayerNumbers,
+} from '../../util/scoreboard-banner';
 import { TOUR_DEMO_SCOREBOARD } from '../../util/tour-demo-data';
-import challongeIcoUrl from '../../assets/challonge.ico';
-import startggSvgUrl from '../../assets/startgg.svg';
 import KeycapHint from '../common/KeycapHint.vue';
+import CharacterSlotSelect from './CharacterSlotSelect.vue';
+import PlayerIdentityFields from './PlayerIdentityFields.vue';
 
 defineOptions({ name: 'PlayerSidePanel' });
 
@@ -25,15 +27,13 @@ interface Props {
 const props = defineProps<Props>();
 
 const bracketStore = useBracketStore();
+const playersStore = usePlayersStore();
 const scoreboardStore = useScoreboardStore();
 const shortcutSettingsStore = useShortcutSettingsStore();
 const ux = useDashboardUi();
 const demoAssets = useTourDemoAssets();
-const player = usePlayerSide(props.side);
-const { notifySuccess } = useNotify();
 
 const isLeft = computed(() => props.side === 'left');
-const slotTag = computed(() => (isLeft.value ? 'P1' : 'P2'));
 
 const decrementShortcut = computed(() => {
   if (!shortcutSettingsStore.shortcutsEnabled) return '';
@@ -50,18 +50,30 @@ const incrementShortcut = computed(() => {
 });
 
 const {
-  leftCharacterOptions,
-  rightCharacterOptions,
-  leftCharacterInput,
-  rightCharacterInput,
-  leftCharacterThumb,
-  rightCharacterThumb,
-  onLeftCharacterFilter,
-  onLeftCharacterFocus,
-  onLeftCharacterBlur,
-  onRightCharacterFilter,
-  onRightCharacterFocus,
-  onRightCharacterBlur,
+  charactersPerSide,
+  supportsDuo,
+  hasAssists,
+  assistLabel,
+  leftSlotOptions,
+  rightSlotOptions,
+  leftSlotInputs,
+  rightSlotInputs,
+  leftSlotFilterControls,
+  rightSlotFilterControls,
+  getSlotSlug,
+  getSlotThumb,
+  leftAssistOptions,
+  rightAssistOptions,
+  leftAssistInput,
+  rightAssistInput,
+  leftAssistThumb,
+  rightAssistThumb,
+  onLeftAssistFilter,
+  onLeftAssistFocus,
+  onLeftAssistBlur,
+  onRightAssistFilter,
+  onRightAssistFocus,
+  onRightAssistBlur,
 } = inject(CHARACTER_GAME_KEY)!;
 
 const hasRealSideData = computed(() => {
@@ -73,6 +85,12 @@ const hasRealSideData = computed(() => {
       sb.leftTeamOverride ||
       sb.leftCountryOverride ||
       sb.leftCharacter ||
+      sb.leftSecondaryCharacters.some(Boolean) ||
+      sb.leftAssist ||
+      sb.leftPartner.playerId ||
+      sb.leftPartner.nameOverride ||
+      sb.leftPartner.teamOverride ||
+      sb.leftPartner.countryOverride ||
       sb.leftScore > 0 ||
       sb.leftBracketStatus,
     );
@@ -83,6 +101,12 @@ const hasRealSideData = computed(() => {
     sb.rightTeamOverride ||
     sb.rightCountryOverride ||
     sb.rightCharacter ||
+    sb.rightSecondaryCharacters.some(Boolean) ||
+    sb.rightAssist ||
+    sb.rightPartner.playerId ||
+    sb.rightPartner.nameOverride ||
+    sb.rightPartner.teamOverride ||
+    sb.rightPartner.countryOverride ||
     sb.rightScore > 0 ||
     sb.rightBracketStatus,
   );
@@ -90,55 +114,135 @@ const hasRealSideData = computed(() => {
 
 const isTourDemo = computed(() => ux.activeTourId.value === 'dashboard' && !hasRealSideData.value);
 
-const characterOptions = computed(() =>
-  isLeft.value ? leftCharacterOptions.value : rightCharacterOptions.value,
+const isLeftDuoActive = computed(
+  () => supportsDuo.value && !isTourDemo.value && scoreboardStore.scoreboard.leftDuoEnabled,
+);
+const isRightDuoActive = computed(
+  () => supportsDuo.value && !isTourDemo.value && scoreboardStore.scoreboard.rightDuoEnabled,
+);
+const isDuoActive = computed(() => (isLeft.value ? isLeftDuoActive.value : isRightDuoActive.value));
+
+const playerNumbers = computed(() => getSidePlayerNumbers(props.side, isLeftDuoActive.value));
+const slotTag = computed(() =>
+  formatSideSlotTag(props.side, isLeftDuoActive.value, isRightDuoActive.value),
 );
 
-const characterInputValue = computed({
-  get: () => {
-    if (isTourDemo.value) {
-      return isLeft.value
-        ? demoAssets.leftCharacterLabel.value
-        : demoAssets.rightCharacterLabel.value;
-    }
-    return isLeft.value ? leftCharacterInput.value : rightCharacterInput.value;
-  },
-  set: (v) => {
-    if (isLeft.value) leftCharacterInput.value = v;
-    else rightCharacterInput.value = v;
-  },
+const setDuoMode = (enabled: boolean) => {
+  scoreboardStore.setSideDuoEnabled(props.side, enabled);
+};
+
+const activeDuoSlot = ref<'primary' | 'partner'>('primary');
+
+watch(isDuoActive, (active) => {
+  if (!active) activeDuoSlot.value = 'primary';
 });
 
-const characterThumb = computed(() => {
-  if (isTourDemo.value) {
+const primaryTabLabel = computed(() => {
+  const sb = scoreboardStore.scoreboard;
+  const id = isLeft.value ? sb.leftPlayerId : sb.rightPlayerId;
+  const override = isLeft.value ? sb.leftNameOverride : sb.rightNameOverride;
+  return (
+    override.trim() ||
+    playersStore.players[id]?.gamertag ||
+    t('scoreboardPlayerSlotLabel', { slot: String(playerNumbers.value.primary) })
+  );
+});
+
+const partnerTabLabel = computed(() => {
+  const sb = scoreboardStore.scoreboard;
+  const partner = isLeft.value ? sb.leftPartner : sb.rightPartner;
+  return (
+    partner.nameOverride.trim() ||
+    playersStore.players[partner.playerId]?.gamertag ||
+    t('scoreboardPlayerSlotLabel', { slot: String(playerNumbers.value.secondary) })
+  );
+});
+
+const activeDuoCharIndex = computed(() => (activeDuoSlot.value === 'primary' ? 0 : 1));
+const showActiveDuoCharacter = computed(
+  () => activeDuoSlot.value === 'primary' || characterSlotCount.value >= 2,
+);
+
+const characterSlotCount = computed(() => (isTourDemo.value ? 1 : charactersPerSide.value));
+
+const characterSlotIndices = computed(() =>
+  Array.from({ length: characterSlotCount.value }, (_, index) => index),
+);
+
+const extraDuoCharacterIndices = computed(() =>
+  characterSlotCount.value > 2
+    ? Array.from({ length: characterSlotCount.value - 2 }, (_, idx) => idx + 2)
+    : [],
+);
+
+const slotOptionsList = computed(() => (isLeft.value ? leftSlotOptions : rightSlotOptions));
+const slotInputsList = computed(() => (isLeft.value ? leftSlotInputs : rightSlotInputs));
+const slotFilterControls = computed(() =>
+  isLeft.value ? leftSlotFilterControls : rightSlotFilterControls,
+);
+
+const getCharacterModel = (index: number): string => {
+  if (isTourDemo.value && index === 0) {
+    return isLeft.value
+      ? demoAssets.leftCharacterLabel.value
+      : demoAssets.rightCharacterLabel.value;
+  }
+  return getSlotSlug(props.side, index);
+};
+
+const getCharacterInput = (index: number): string => {
+  if (isTourDemo.value && index === 0) {
+    return isLeft.value
+      ? demoAssets.leftCharacterLabel.value
+      : demoAssets.rightCharacterLabel.value;
+  }
+  return slotInputsList.value[index]?.value ?? '';
+};
+
+const setCharacterInput = (index: number, val: string) => {
+  const target = slotInputsList.value[index];
+  if (target) target.value = val;
+};
+
+const setCharacterModel = (index: number, val: string) => {
+  scoreboardStore.updateCharacterAt(props.side, index, val);
+};
+
+const getCharacterThumb = (index: number): string => {
+  if (isTourDemo.value && index === 0) {
     return isLeft.value
       ? demoAssets.leftCharacterThumb.value
       : demoAssets.rightCharacterThumb.value;
   }
-  return isLeft.value ? leftCharacterThumb.value : rightCharacterThumb.value;
-});
+  return getSlotThumb(props.side, index);
+};
 
-const portraitError = ref(false);
-watch(characterThumb, () => {
-  portraitError.value = false;
-});
+const getCharacterFieldLabel = (index: number): string =>
+  characterSlotCount.value > 1
+    ? t('scoreboardCharacterSlotLabel', { index: index + 1 })
+    : t('scoreboardLabelCharacter');
 
-const onCharacterFilter = computed(() =>
-  isLeft.value ? onLeftCharacterFilter : onRightCharacterFilter,
+const assistOptions = computed(() =>
+  isLeft.value ? leftAssistOptions.value : rightAssistOptions.value,
 );
 
-const onCharacterFocus = computed(() =>
-  isLeft.value ? onLeftCharacterFocus : onRightCharacterFocus,
-);
+const assistInputValue = computed({
+  get: () => (isLeft.value ? leftAssistInput.value : rightAssistInput.value),
+  set: (v) => {
+    if (isLeft.value) leftAssistInput.value = v;
+    else rightAssistInput.value = v;
+  },
+});
 
-const onCharacterBlur = computed(() => (isLeft.value ? onLeftCharacterBlur : onRightCharacterBlur));
+const assistThumb = computed(() => (isLeft.value ? leftAssistThumb.value : rightAssistThumb.value));
+const onAssistFilter = computed(() => (isLeft.value ? onLeftAssistFilter : onRightAssistFilter));
+const onAssistFocus = computed(() => (isLeft.value ? onLeftAssistFocus : onRightAssistFocus));
+const onAssistBlur = computed(() => (isLeft.value ? onLeftAssistBlur : onRightAssistBlur));
 
-const character = computed({
+const assistModel = computed({
   get: () =>
-    isLeft.value
-      ? scoreboardStore.scoreboard.leftCharacter
-      : scoreboardStore.scoreboard.rightCharacter,
-  set: (v) => scoreboardStore.updateCharacter(props.side, v),
+    isLeft.value ? scoreboardStore.scoreboard.leftAssist : scoreboardStore.scoreboard.rightAssist,
+  set: (v) => scoreboardStore.updateAssist(props.side, v),
 });
 
 const sideLabel = computed(() => t(isLeft.value ? 'scoreboardLeft' : 'scoreboardRight'));
@@ -181,49 +285,6 @@ const matchProgress = computed(() =>
   ),
 );
 
-const resolvedCountryCode = computed(() =>
-  isTourDemo.value
-    ? isLeft.value
-      ? TOUR_DEMO_SCOREBOARD.leftCountry
-      : TOUR_DEMO_SCOREBOARD.rightCountry
-    : getBannerCountryCode(player.countryOverride.value, player.selectedPlayer.value?.country),
-);
-
-const selectedFlagUrl = computed(() =>
-  resolvedCountryCode.value ? getFlagSvgUrl(resolvedCountryCode.value) : null,
-);
-
-const hasUnsavedLocalChanges = computed(
-  () => player.showsNameSave.value || player.teamChanged.value || player.countryChanged.value,
-);
-
-const hasSideData = computed(() => hasRealSideData.value);
-
-const displayedPlayerModel = computed(() => {
-  if (!isTourDemo.value) return player.playerId.value;
-  return isLeft.value ? TOUR_DEMO_SCOREBOARD.leftPlayer : TOUR_DEMO_SCOREBOARD.rightPlayer;
-});
-
-const displayedCharacterModel = computed(() => {
-  if (!isTourDemo.value) return character.value;
-  return isLeft.value ? demoAssets.leftCharacterLabel.value : demoAssets.rightCharacterLabel.value;
-});
-
-const displayedPlayerInput = computed(() => {
-  if (!isTourDemo.value) return player.inputValue.value;
-  return isLeft.value ? TOUR_DEMO_SCOREBOARD.leftPlayer : TOUR_DEMO_SCOREBOARD.rightPlayer;
-});
-
-const displayedTeam = computed(() => {
-  if (!isTourDemo.value) return player.teamOverride.value;
-  return isLeft.value ? TOUR_DEMO_SCOREBOARD.leftTeam : TOUR_DEMO_SCOREBOARD.rightTeam;
-});
-
-const displayedCountry = computed(() => {
-  if (!isTourDemo.value) return player.countryOverride.value;
-  return isLeft.value ? TOUR_DEMO_SCOREBOARD.leftCountry : TOUR_DEMO_SCOREBOARD.rightCountry;
-});
-
 const adjustScore = (delta: number) => {
   if (isLeft.value) {
     if (delta > 0) scoreboardStore.incrementLeftScore();
@@ -232,19 +293,6 @@ const adjustScore = (delta: number) => {
     if (delta > 0) scoreboardStore.incrementRightScore();
     else scoreboardStore.decrementRightScore();
   }
-};
-
-const handleSaveLocalChanges = () => {
-  if (player.showsNameSave.value) {
-    player.onNameSave();
-  }
-  if (player.teamChanged.value) {
-    player.saveTeamChange();
-  }
-  if (player.countryChanged.value) {
-    player.saveCountryChange();
-  }
-  notifySuccess(t('scoreboardSavedLocally'));
 };
 </script>
 
@@ -256,251 +304,199 @@ const handleSaveLocalChanges = () => {
         <span class="player-deck__title">{{ sideLabel }}</span>
       </div>
 
-      <QBtn
-        v-if="hasSideData"
-        flat
-        round
-        dense
-        size="xs"
-        icon="close"
-        color="grey-5"
-        class="subtle-action-btn player-deck__clear-btn"
-        :aria-label="t('scoreboardClearSide')"
-        @click="scoreboardStore.clearSide(side)"
-      >
-        <QTooltip class="glass-tooltip" anchor="top middle" self="bottom middle" :offset="[0, 6]">
-          {{ t('tooltipClearSide') }}
-        </QTooltip>
-      </QBtn>
+      <div class="player-deck__header-actions">
+        <div
+          v-if="supportsDuo && !isTourDemo"
+          class="player-deck__duo-toggle"
+          role="group"
+          :aria-label="t('scoreboardDuoModeTooltip')"
+        >
+          <button
+            type="button"
+            class="player-deck__duo-btn"
+            :class="{ 'is-active': !isDuoActive }"
+            :aria-pressed="!isDuoActive"
+            @click="setDuoMode(false)"
+          >
+            1P
+          </button>
+          <button
+            type="button"
+            class="player-deck__duo-btn"
+            :class="{ 'is-active': isDuoActive }"
+            :aria-pressed="isDuoActive"
+            @click="setDuoMode(true)"
+          >
+            2P
+          </button>
+          <QTooltip class="glass-tooltip" anchor="top middle" self="bottom middle" :offset="[0, 6]">
+            {{ t('scoreboardDuoModeTooltip') }}
+          </QTooltip>
+        </div>
+
+        <QBtn
+          v-if="characterSlotCount >= 2 && !isTourDemo"
+          flat
+          round
+          dense
+          size="xs"
+          icon="swap_vert"
+          color="grey-5"
+          class="subtle-action-btn player-deck__clear-btn"
+          :aria-label="t('scoreboardSwapOrderTooltip')"
+          @click="scoreboardStore.swapSideSlots(side)"
+        >
+          <QTooltip class="glass-tooltip" anchor="top middle" self="bottom middle" :offset="[0, 6]">
+            {{ t('scoreboardSwapOrderTooltip') }}
+          </QTooltip>
+        </QBtn>
+
+        <QBtn
+          v-if="hasRealSideData"
+          flat
+          round
+          dense
+          size="xs"
+          icon="close"
+          color="grey-5"
+          class="subtle-action-btn player-deck__clear-btn"
+          :aria-label="t('scoreboardClearSide')"
+          @click="scoreboardStore.clearSide(side)"
+        >
+          <QTooltip class="glass-tooltip" anchor="top middle" self="bottom middle" :offset="[0, 6]">
+            {{ t('tooltipClearSide') }}
+          </QTooltip>
+        </QBtn>
+      </div>
     </div>
 
     <div class="player-deck__fields">
-      <QSelect
-        :model-value="displayedPlayerModel"
-        :input-value="displayedPlayerInput"
-        :options="player.playerOptions.value"
-        :label="t('scoreboardLabelPlayer')"
-        outlined
-        dense
-        emit-value
-        map-options
-        use-input
-        input-debounce="250"
-        hide-selected
-        fill-input
-        options-dense
-        :virtual-scroll-item-size="32"
-        :virtual-scroll-slice-size="20"
-        color="primary"
-        popup-content-class="glass-panel glass-dropdown"
-        class="desk-field"
-        @filter="player.onFilter"
-        @focus="player.onFocus"
-        @blur="player.onBlur"
-        @update:input-value="player.inputValue.value = $event"
-        @update:model-value="player.onSelect"
+      <PlayerIdentityFields
+        v-if="!isDuoActive"
+        :side="side"
+        player-slot="primary"
+        :is-tour-demo="isTourDemo"
       >
-        <template #prepend>
-          <QIcon name="person" size="18px" />
-        </template>
-        <template #before-options>
-          <div class="text-caption text-grey-5 q-pa-sm text-center">
-            {{ t('scoreboardPlayerHint') }}
-          </div>
-        </template>
-        <template #option="scope">
-          <QItem v-bind="scope.itemProps">
-            <QItemSection>
-              <QItemLabel class="player-deck__player-option">
-                <span class="ellipsis">{{ scope.opt.label }}</span>
-                <span
-                  v-if="scope.opt.tournamentName"
-                  class="player-deck__tournament-pill"
-                  :class="{
-                    'player-deck__tournament-pill--active': scope.opt.isInActiveTournament,
-                  }"
-                  :title="t('playersParticipatingIn', { tournament: scope.opt.tournamentName })"
-                >
-                  <img
-                    v-if="scope.opt.source === 'startgg'"
-                    :src="startggSvgUrl"
-                    alt="start.gg"
-                    class="player-deck__source-icon"
-                  />
-                  <img
-                    v-else-if="scope.opt.source === 'challonge'"
-                    :src="challongeIcoUrl"
-                    alt="Challonge"
-                    class="player-deck__source-icon"
-                  />
-                  <QIcon v-else name="emoji_events" size="11px" />
-                  <span class="player-deck__tournament-name">{{ scope.opt.tournamentName }}</span>
-                </span>
-              </QItemLabel>
-            </QItemSection>
-          </QItem>
-        </template>
-      </QSelect>
-
-      <div class="player-deck__meta-row">
-        <QInput
-          :model-value="displayedTeam"
-          :label="t('scoreboardLabelTeam')"
-          :placeholder="t('scoreboardTeamHint')"
-          outlined
-          dense
-          debounce="300"
-          color="primary"
-          class="desk-field"
-          @update:model-value="player.teamOverride.value = String($event ?? '')"
-        >
-          <template #prepend>
-            <QIcon name="groups" size="17px" />
-          </template>
-        </QInput>
-
-        <QSelect
-          :model-value="displayedCountry"
-          :input-value="player.countryInput.value"
-          :options="player.filteredCountryOptions.value"
-          option-value="value"
-          option-label="label"
-          emit-value
-          map-options
-          use-input
-          input-debounce="250"
-          hide-selected
-          fill-input
-          :label="t('scoreboardLabelCountry')"
-          outlined
-          dense
-          options-dense
-          color="primary"
-          popup-content-class="glass-panel glass-dropdown"
-          class="desk-field"
-          @filter="player.onCountryFilter"
-          @focus="player.onCountryFocus"
-          @blur="player.onCountryBlur"
-          @update:input-value="player.countryInput.value = $event"
-          @update:model-value="player.countryOverride.value = String($event ?? '')"
-        >
-          <template #prepend>
-            <img
-              v-if="selectedFlagUrl"
-              :src="selectedFlagUrl"
-              :alt="resolvedCountryCode"
-              decoding="async"
-              class="player-deck__flag-thumb"
-            />
-            <QIcon v-else name="flag" size="17px" />
-          </template>
-          <template #option="scope">
-            <QItem v-bind="scope.itemProps">
-              <QItemSection>
-                <QItemLabel class="player-deck__country-option">
-                  <img
-                    v-if="getFlagSvgUrl(scope.opt.value)"
-                    :src="getFlagSvgUrl(scope.opt.value)!"
-                    :alt="scope.opt.value"
-                    loading="lazy"
-                    decoding="async"
-                    class="player-deck__flag-thumb"
-                  />
-                  <span>{{ scope.opt.label }}</span>
-                </QItemLabel>
-              </QItemSection>
-            </QItem>
-          </template>
-          <template #before-options>
-            <div class="text-caption text-grey-5 q-pa-sm text-center">
-              {{ t('scoreboardCountryHint') }}
-            </div>
-          </template>
-        </QSelect>
-      </div>
-
-      <div class="player-deck__character-row">
-        <div
-          class="player-deck__avatar"
-          :class="{ 'player-deck__avatar--filled': Boolean(characterThumb && !portraitError) }"
-        >
-          <img
-            v-if="characterThumb && !portraitError"
-            :src="characterThumb"
-            alt=""
-            decoding="async"
-            class="player-deck__avatar-img"
-            @error="portraitError = true"
+        <template #after-fields>
+          <CharacterSlotSelect
+            v-for="slotIdx in characterSlotIndices"
+            :key="`char-slot-${slotIdx}`"
+            :side="side"
+            :label="getCharacterFieldLabel(slotIdx)"
+            :hint="t('scoreboardCharacterHint')"
+            :model-value="getCharacterModel(slotIdx)"
+            :input-value="getCharacterInput(slotIdx)"
+            :options="slotOptionsList[slotIdx]?.value ?? []"
+            :thumb="getCharacterThumb(slotIdx)"
+            :disable="!scoreboardStore.scoreboard.game && !isTourDemo"
+            @filter="slotFilterControls[slotIdx]!.onFilter"
+            @focus="slotFilterControls[slotIdx]!.onFocus"
+            @blur="slotFilterControls[slotIdx]!.onBlur"
+            @update:input-value="setCharacterInput(slotIdx, $event)"
+            @update:model-value="setCharacterModel(slotIdx, $event)"
           />
-          <QIcon v-else name="sports_martial_arts" size="18px" class="player-deck__avatar-empty" />
+        </template>
+      </PlayerIdentityFields>
+
+      <template v-else>
+        <div class="player-deck__duo-tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            class="player-deck__duo-tab"
+            :class="{ 'is-active': activeDuoSlot === 'primary' }"
+            :aria-selected="activeDuoSlot === 'primary'"
+            @click="activeDuoSlot = 'primary'"
+          >
+            <span class="player-deck__duo-tag">P{{ playerNumbers.primary }}</span>
+            <img
+              v-if="getCharacterThumb(0)"
+              :src="getCharacterThumb(0)"
+              alt=""
+              decoding="async"
+              class="player-deck__duo-thumb"
+            />
+            <span class="player-deck__duo-tab-name ellipsis">{{ primaryTabLabel }}</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            class="player-deck__duo-tab"
+            :class="{ 'is-active': activeDuoSlot === 'partner' }"
+            :aria-selected="activeDuoSlot === 'partner'"
+            @click="activeDuoSlot = 'partner'"
+          >
+            <span class="player-deck__duo-tag">P{{ playerNumbers.secondary }}</span>
+            <img
+              v-if="characterSlotCount >= 2 && getCharacterThumb(1)"
+              :src="getCharacterThumb(1)"
+              alt=""
+              decoding="async"
+              class="player-deck__duo-thumb"
+            />
+            <span class="player-deck__duo-tab-name ellipsis">{{ partnerTabLabel }}</span>
+          </button>
         </div>
 
-        <QSelect
-          :model-value="displayedCharacterModel"
-          :input-value="characterInputValue"
-          :options="characterOptions"
-          option-value="value"
-          option-label="label"
-          emit-value
-          map-options
-          :label="t('scoreboardLabelCharacter')"
-          outlined
-          dense
-          options-dense
-          use-input
-          input-debounce="250"
-          hide-selected
-          fill-input
-          color="primary"
-          popup-content-class="glass-panel glass-dropdown"
-          class="desk-field player-deck__character-select"
-          :disable="!scoreboardStore.scoreboard.game && !isTourDemo"
-          @filter="onCharacterFilter"
-          @focus="onCharacterFocus"
-          @blur="onCharacterBlur"
-          @update:input-value="characterInputValue = $event"
-          @update:model-value="character = String($event ?? '')"
-        >
-          <template #before-options>
-            <div class="text-caption text-grey-5 q-pa-sm text-center">
-              {{ t('scoreboardCharacterHint') }}
-            </div>
+        <PlayerIdentityFields :key="activeDuoSlot" :side="side" :player-slot="activeDuoSlot">
+          <template #after-fields>
+            <CharacterSlotSelect
+              v-if="showActiveDuoCharacter"
+              :side="side"
+              :label="getCharacterFieldLabel(activeDuoCharIndex)"
+              :hint="t('scoreboardCharacterHint')"
+              :model-value="getCharacterModel(activeDuoCharIndex)"
+              :input-value="getCharacterInput(activeDuoCharIndex)"
+              :options="slotOptionsList[activeDuoCharIndex]?.value ?? []"
+              :thumb="getCharacterThumb(activeDuoCharIndex)"
+              :disable="!scoreboardStore.scoreboard.game"
+              @filter="slotFilterControls[activeDuoCharIndex]!.onFilter"
+              @focus="slotFilterControls[activeDuoCharIndex]!.onFocus"
+              @blur="slotFilterControls[activeDuoCharIndex]!.onBlur"
+              @update:input-value="setCharacterInput(activeDuoCharIndex, $event)"
+              @update:model-value="setCharacterModel(activeDuoCharIndex, $event)"
+            />
           </template>
-          <template #option="scope">
-            <QItem v-bind="scope.itemProps">
-              <QItemSection>
-                <QItemLabel class="player-deck__character-option">
-                  <img
-                    v-if="scope.opt.thumb"
-                    :src="scope.opt.thumb"
-                    alt=""
-                    loading="lazy"
-                    decoding="async"
-                    class="player-deck__char-thumb"
-                  />
-                  <span class="ellipsis">{{ scope.opt.label }}</span>
-                  <span v-if="scope.opt.dlc" class="player-deck__dlc-badge">DLC</span>
-                </QItemLabel>
-              </QItemSection>
-            </QItem>
-          </template>
-        </QSelect>
-      </div>
+        </PlayerIdentityFields>
 
-      <Transition name="fade-slide">
-        <button
-          v-if="hasUnsavedLocalChanges"
-          type="button"
-          class="player-deck__save-pill"
-          @click="handleSaveLocalChanges"
-        >
-          <QIcon name="save" size="14px" />
-          <span>{{ t('scoreboardSaveLocalChanges') }}</span>
-          <QTooltip class="glass-tooltip" anchor="top middle" self="bottom middle" :offset="[0, 6]">
-            {{ t('tooltipSaveLocalOverride') }}
-          </QTooltip>
-        </button>
-      </Transition>
+        <CharacterSlotSelect
+          v-for="slotIdx in extraDuoCharacterIndices"
+          :key="`extra-char-slot-${slotIdx}`"
+          :side="side"
+          :label="getCharacterFieldLabel(slotIdx)"
+          :hint="t('scoreboardCharacterHint')"
+          :model-value="getCharacterModel(slotIdx)"
+          :input-value="getCharacterInput(slotIdx)"
+          :options="slotOptionsList[slotIdx]?.value ?? []"
+          :thumb="getCharacterThumb(slotIdx)"
+          :disable="!scoreboardStore.scoreboard.game"
+          @filter="slotFilterControls[slotIdx]!.onFilter"
+          @focus="slotFilterControls[slotIdx]!.onFocus"
+          @blur="slotFilterControls[slotIdx]!.onBlur"
+          @update:input-value="setCharacterInput(slotIdx, $event)"
+          @update:model-value="setCharacterModel(slotIdx, $event)"
+        />
+      </template>
+
+      <CharacterSlotSelect
+        v-if="hasAssists && !isTourDemo"
+        :side="side"
+        :label="assistLabel.singular"
+        :hint="t('scoreboardAssistHint', { role: assistLabel.singular })"
+        :model-value="assistModel"
+        :input-value="assistInputValue"
+        :options="assistOptions"
+        :thumb="assistThumb"
+        :disable="!scoreboardStore.scoreboard.game"
+        variant="assist"
+        empty-icon="group_add"
+        @filter="onAssistFilter"
+        @focus="onAssistFocus"
+        @blur="onAssistBlur"
+        @update:input-value="assistInputValue = $event"
+        @update:model-value="assistModel = $event"
+      />
     </div>
 
     <div
@@ -574,22 +570,12 @@ const handleSaveLocalChanges = () => {
 
     .player-deck__header,
     .player-deck__identity,
-    .player-deck__character-row {
+    .player-deck__header-actions {
       flex-direction: row-reverse;
     }
 
     .player-deck__title {
       text-align: right;
-    }
-
-    .player-deck__meta-row {
-      > :first-child {
-        order: 2;
-      }
-
-      > :last-child {
-        order: 1;
-      }
     }
   }
 }
@@ -605,6 +591,122 @@ const handleSaveLocalChanges = () => {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+}
+
+.player-deck__header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.player-deck__duo-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--border-subtle);
+}
+
+.player-deck__duo-btn {
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease,
+    border-color 0.14s ease;
+
+  &:hover:not(.is-active) {
+    color: var(--text-base);
+    background: rgba(255, 255, 255, 0.05);
+  }
+
+  &.is-active {
+    color: var(--side-accent);
+    background: color-mix(in srgb, var(--side-accent) 18%, transparent);
+    border-color: color-mix(in srgb, var(--side-accent) 44%, transparent);
+  }
+}
+
+.player-deck__duo-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.24);
+  border: 1px solid var(--border-subtle);
+}
+
+.player-deck__duo-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
+
+  &:hover:not(.is-active) {
+    color: var(--text-base);
+    background: rgba(255, 255, 255, 0.05);
+  }
+
+  &.is-active {
+    color: var(--text-base);
+    background: color-mix(in srgb, var(--side-accent) 16%, rgba(255, 255, 255, 0.04));
+    border-color: color-mix(in srgb, var(--side-accent) 44%, transparent);
+  }
+}
+
+.player-deck__duo-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  font-weight: 800;
+  color: var(--side-accent);
+  background: color-mix(in srgb, var(--side-accent) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--side-accent) 36%, transparent);
+  flex-shrink: 0;
+}
+
+.player-deck__duo-thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  object-fit: cover;
+  object-position: top center;
+  border: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.player-deck__duo-tab-name {
+  font-size: 0.78rem;
+  font-weight: 600;
   min-width: 0;
 }
 
@@ -645,86 +747,6 @@ const handleSaveLocalChanges = () => {
   flex-direction: column;
   gap: 10px;
   flex: 1;
-}
-
-.player-deck__meta-row {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.player-deck__character-row {
-  display: flex;
-  align-items: stretch;
-  gap: 8px;
-}
-
-.player-deck__avatar {
-  width: 40px;
-  height: 40px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.035);
-  border: 1px solid var(--border-subtle);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-  flex-shrink: 0;
-  transition:
-    border-color 0.2s ease,
-    box-shadow 0.2s ease;
-
-  &--filled {
-    border-color: color-mix(in srgb, var(--side-accent) 52%, transparent);
-    background: color-mix(in srgb, var(--side-accent) 10%, rgba(0, 0, 0, 0.35));
-    box-shadow: 0 0 12px color-mix(in srgb, var(--side-accent) 18%, transparent);
-  }
-}
-
-.player-deck__avatar-img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: top center;
-}
-
-.player-deck__avatar-empty {
-  color: var(--text-muted);
-  opacity: 0.55;
-}
-
-.player-deck__character-select {
-  flex: 1;
-  min-width: 0;
-}
-
-.player-deck__save-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  width: 100%;
-  padding: 5px 10px;
-  border-radius: 7px;
-  font-size: 0.74rem;
-  font-weight: 600;
-  color: var(--q-primary);
-  background: var(--bg-primary-transparent);
-  border: 1px solid rgba(230, 107, 60, 0.38);
-  cursor: pointer;
-  transition:
-    background-color 0.18s ease,
-    border-color 0.18s ease,
-    transform 0.12s ease;
-
-  &:hover {
-    background: rgba(230, 107, 60, 0.22);
-    border-color: rgba(230, 107, 60, 0.62);
-  }
-
-  &:active {
-    transform: scale(0.98);
-  }
 }
 
 .player-deck__score-dock {
@@ -833,108 +855,5 @@ const handleSaveLocalChanges = () => {
   line-height: 1;
   color: var(--text-base);
   font-variant-numeric: tabular-nums;
-}
-
-.player-deck__character-option,
-.player-deck__player-option,
-.player-deck__country-option {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.player-deck__char-thumb {
-  width: 26px;
-  height: 26px;
-  border-radius: 5px;
-  object-fit: cover;
-  object-position: top center;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid var(--border-subtle);
-  flex-shrink: 0;
-}
-
-.player-deck__flag-thumb {
-  width: 18px;
-  height: 13px;
-  border-radius: 2px;
-  object-fit: cover;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  flex-shrink: 0;
-}
-
-.player-deck__source-icon {
-  width: 11px;
-  height: 11px;
-  border-radius: 2px;
-  flex-shrink: 0;
-}
-
-.player-deck__tournament-pill {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  font-size: 0.68rem;
-  font-weight: 500;
-  color: var(--text-muted);
-  background: var(--bg-subtle);
-  border: 1px solid var(--border-subtle);
-  flex-shrink: 0;
-}
-
-.player-deck__tournament-pill--active {
-  color: #90caf9;
-  background: rgba(33, 150, 243, 0.16);
-  border-color: rgba(33, 150, 243, 0.42);
-}
-
-.player-deck__tournament-name {
-  max-width: 120px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.player-deck__dlc-badge {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 5px;
-  border-radius: 3px;
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  line-height: 14px;
-  background: rgba(139, 92, 246, 0.2);
-  color: #a78bfa;
-  border: 1px solid rgba(139, 92, 246, 0.45);
-  flex-shrink: 0;
-}
-
-.fade-slide-enter-active,
-.fade-slide-leave-active {
-  transition:
-    opacity 0.18s ease,
-    transform 0.18s ease;
-}
-
-.fade-slide-enter-from,
-.fade-slide-leave-to {
-  opacity: 0;
-  transform: translateY(-4px);
-}
-
-@media (max-width: 520px) {
-  .player-deck .player-deck__meta-row {
-    grid-template-columns: 1fr;
-
-    > :first-child,
-    > :last-child {
-      order: 0;
-    }
-  }
 }
 </style>

@@ -56,4 +56,59 @@ describe('store-sync', () => {
     expect(replicant.data).toEqual({ name: 'Ken', score: 2 });
     expect(save).toHaveBeenLastCalledWith(false);
   });
+
+  it('flushes assist, tag array, duo toggle, and partner ID picks immediately while debouncing partner typing', async () => {
+    interface FormatState {
+      leftAssist: string;
+      leftSecondaryCharacters: string[];
+      leftDuoEnabled: boolean;
+      leftPartner: { playerId: string; nameOverride: string };
+    }
+    const normalize = (input: unknown): FormatState => {
+      const obj = (input ?? {}) as Partial<FormatState>;
+      return {
+        leftAssist: obj.leftAssist ?? '',
+        leftSecondaryCharacters: Array.isArray(obj.leftSecondaryCharacters)
+          ? [...obj.leftSecondaryCharacters]
+          : [],
+        leftDuoEnabled: Boolean(obj.leftDuoEnabled),
+        leftPartner: {
+          playerId: obj.leftPartner?.playerId ?? '',
+          nameOverride: obj.leftPartner?.nameOverride ?? '',
+        },
+      };
+    };
+
+    const state = ref<FormatState>(normalize({}));
+    const save = vi.fn();
+    const replicant = reactive<{
+      data: FormatState | undefined;
+      save: (immediate?: boolean) => void;
+    }>({
+      data: normalize({}),
+      save,
+    });
+
+    syncStateWithReplicant(state, replicant, normalize);
+
+    state.value.leftAssist = 'sub-zero';
+    await nextTick();
+    expect(save).toHaveBeenLastCalledWith(true);
+
+    state.value.leftSecondaryCharacters = ['ekko'];
+    await nextTick();
+    expect(save).toHaveBeenLastCalledWith(true);
+
+    state.value.leftDuoEnabled = true;
+    await nextTick();
+    expect(save).toHaveBeenLastCalledWith(true);
+
+    state.value.leftPartner = { playerId: 'p2', nameOverride: '' };
+    await nextTick();
+    expect(save).toHaveBeenLastCalledWith(true);
+
+    state.value.leftPartner = { playerId: 'p2', nameOverride: 'TypedName' };
+    await nextTick();
+    expect(save).toHaveBeenLastCalledWith(false);
+  });
 });

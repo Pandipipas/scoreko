@@ -1,4 +1,11 @@
-import type { PackCharacter, PackManifest, PackUpdateDiff } from '@/types/packs';
+import type {
+  PackAssistLabel,
+  PackCharacter,
+  PackGameFormat,
+  PackManifest,
+  PackUpdateDiff,
+  ResolvedPackGameFormat,
+} from '@/types/packs';
 
 export function appendAssetVersion(url: string, versionToken?: string): string {
   if (!url || !versionToken) return url;
@@ -6,30 +13,64 @@ export function appendAssetVersion(url: string, versionToken?: string): string {
   return `${url}${separator}v=${encodeURIComponent(versionToken)}`;
 }
 
-export function computePackUpdateDiff(
-  localManifest: PackManifest,
-  remoteManifest: PackManifest,
-): PackUpdateDiff {
-  const localBySlug = new Map<string, PackCharacter>();
-  for (const char of localManifest.characters) {
-    localBySlug.set(char.slug, char);
-  }
+export function resolveAssistLabel(
+  label: PackAssistLabel | undefined,
+  fallback: PackAssistLabel,
+): PackAssistLabel {
+  const singular = label?.singular?.trim() || fallback.singular;
+  const plural = label?.plural?.trim() || fallback.plural;
+  return { singular, plural };
+}
 
-  const remoteBySlug = new Map<string, PackCharacter>();
-  for (const char of remoteManifest.characters) {
-    remoteBySlug.set(char.slug, char);
+export function resolvePackFormat(format: PackGameFormat | undefined): ResolvedPackGameFormat {
+  const rawChars = format?.charactersPerSide;
+  const charactersPerSide =
+    typeof rawChars === 'number' && Number.isFinite(rawChars)
+      ? Math.min(4, Math.max(1, Math.floor(rawChars)))
+      : 1;
+
+  const rawMaxPlayers = format?.maxPlayersPerSide;
+  const maxPlayersPerSide =
+    typeof rawMaxPlayers === 'number' && Number.isFinite(rawMaxPlayers)
+      ? Math.min(2, Math.max(1, Math.floor(rawMaxPlayers)))
+      : 1;
+
+  const rawDefaultPlayers = format?.defaultPlayersPerSide;
+  const defaultPlayersPerSide =
+    typeof rawDefaultPlayers === 'number' && Number.isFinite(rawDefaultPlayers)
+      ? Math.min(maxPlayersPerSide, Math.max(1, Math.floor(rawDefaultPlayers)))
+      : 1;
+
+  return {
+    charactersPerSide,
+    maxPlayersPerSide,
+    defaultPlayersPerSide,
+  };
+}
+
+function diffCharacterLists(
+  localList: PackCharacter[],
+  remoteList: PackCharacter[],
+): {
+  added: PackCharacter[];
+  updatedArt: PackCharacter[];
+  removed: PackCharacter[];
+} {
+  const localBySlug = new Map<string, PackCharacter>();
+  for (const char of localList) {
+    localBySlug.set(char.slug, char);
   }
 
   const added: PackCharacter[] = [];
   const updatedArt: PackCharacter[] = [];
-  const removed: PackCharacter[] = [];
 
-  for (const remoteChar of remoteManifest.characters) {
+  for (const remoteChar of remoteList) {
     const localChar = localBySlug.get(remoteChar.slug);
     if (!localChar) {
       added.push(remoteChar);
       continue;
     }
+    localBySlug.delete(remoteChar.slug);
 
     const shaChanged =
       Boolean(remoteChar.sha256 && localChar.sha256) &&
@@ -47,19 +88,33 @@ export function computePackUpdateDiff(
     }
   }
 
-  for (const localChar of localManifest.characters) {
-    if (!remoteBySlug.has(localChar.slug)) {
-      removed.push(localChar);
-    }
-  }
+  return { added, updatedArt, removed: [...localBySlug.values()] };
+}
 
-  const localTotal = localManifest.characters.reduce((sum, c) => sum + (c.sizeBytes || 0), 0);
-  const remoteTotal = remoteManifest.characters.reduce((sum, c) => sum + (c.sizeBytes || 0), 0);
+export function computePackUpdateDiff(
+  localManifest: PackManifest,
+  remoteManifest: PackManifest,
+): PackUpdateDiff {
+  const localAssists = localManifest.assists ?? [];
+  const remoteAssists = remoteManifest.assists ?? [];
+
+  const charDiff = diffCharacterLists(localManifest.characters, remoteManifest.characters);
+  const assistDiff = diffCharacterLists(localAssists, remoteAssists);
+
+  const localTotal =
+    localManifest.characters.reduce((sum, c) => sum + (c.sizeBytes || 0), 0) +
+    localAssists.reduce((sum, c) => sum + (c.sizeBytes || 0), 0);
+  const remoteTotal =
+    remoteManifest.characters.reduce((sum, c) => sum + (c.sizeBytes || 0), 0) +
+    remoteAssists.reduce((sum, c) => sum + (c.sizeBytes || 0), 0);
 
   return {
-    added,
-    updatedArt,
-    removed,
+    added: charDiff.added,
+    updatedArt: charDiff.updatedArt,
+    removed: charDiff.removed,
+    addedAssists: assistDiff.added,
+    updatedArtAssists: assistDiff.updatedArt,
+    removedAssists: assistDiff.removed,
     sizeDeltaBytes: remoteTotal - localTotal,
     fromVersion: localManifest.gameVersion,
     toVersion: remoteManifest.gameVersion,

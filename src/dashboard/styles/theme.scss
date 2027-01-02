@@ -65,6 +65,12 @@
     border: 1px solid rgba(255, 82, 82, 0.42);
   }
 
+  &--info {
+    background: color-mix(in srgb, var(--q-info) 16%, transparent);
+    color: var(--q-info);
+    border: 1px solid color-mix(in srgb, var(--q-info) 42%, transparent);
+  }
+
   &--neutral {
     background: var(--bg-subtle);
     color: var(--text-muted);

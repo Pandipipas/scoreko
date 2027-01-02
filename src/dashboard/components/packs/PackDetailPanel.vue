@@ -1,25 +1,29 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type {
+  PackAssetKind,
   PackCharacter,
   PackManifest,
   PackRegistryEntry,
   PackRosterFilter,
 } from '@/types/packs';
-import { computePackUpdateDiff, formatPackBytes } from '@/shared/packs';
+import { computePackUpdateDiff, formatPackBytes, resolvePackFormat } from '@/shared/packs';
 import { t } from '../../i18n';
 import { usePacksStore } from '../../stores/packs';
+import PackRosterCard from './PackRosterCard.vue';
 
 defineOptions({ name: 'PackDetailPanel' });
 
-const props = defineProps<{
+interface Props {
   pack: PackRegistryEntry;
   manifest: PackManifest | null;
   remoteManifest: PackManifest | null;
   isLoadingManifest: boolean;
   isLoadingRemoteManifest: boolean;
   activeScoreboardGame: string;
-}>();
+}
+
+const props = defineProps<Props>();
 
 const emit = defineEmits<{
   back: [];
@@ -31,7 +35,9 @@ const emit = defineEmits<{
   verify: [packId: string];
   useOnScoreboard: [pack: PackRegistryEntry];
   goToScoreboard: [];
-  previewCharacter: [payload: { character: PackCharacter; list: PackCharacter[] }];
+  previewCharacter: [
+    payload: { character: PackCharacter; list: PackCharacter[]; kind: PackAssetKind },
+  ];
 }>();
 
 const packRegistry = usePacksStore();
@@ -40,9 +46,9 @@ const logoError = ref(false);
 const heroError = ref(false);
 const heroLoaded = ref(false);
 const logoLoaded = ref(false);
-const imageLoadErrors = reactive<Record<string, boolean>>({});
 const rosterSearch = ref('');
 const rosterFilter = ref<PackRosterFilter>('all');
+const rosterTab = ref<PackAssetKind>('character');
 
 watch(
   () => props.pack.id,
@@ -53,7 +59,7 @@ watch(
     logoLoaded.value = false;
     rosterSearch.value = '';
     rosterFilter.value = 'all';
-    Object.keys(imageLoadErrors).forEach((key) => delete imageLoadErrors[key]);
+    rosterTab.value = 'character';
   },
 );
 
@@ -95,8 +101,13 @@ const diskSizeBytes = computed(() =>
 );
 
 const installedManifestSize = computed(() => {
-  if (!props.manifest?.characters) return null;
-  return props.manifest.characters.reduce((acc, c) => acc + (c.sizeBytes || 0), 0);
+  if (!hasUpdate.value || !props.manifest?.characters) return null;
+  const charBytes = props.manifest.characters.reduce((acc, c) => acc + (c.sizeBytes || 0), 0);
+  const assistBytes = (props.manifest.assists ?? []).reduce(
+    (acc, c) => acc + (c.sizeBytes || 0),
+    0,
+  );
+  return charBytes + assistBytes;
 });
 
 const updateDiff = computed(() => {
@@ -105,17 +116,60 @@ const updateDiff = computed(() => {
 });
 
 const allCharacters = computed<PackCharacter[]>(() => props.manifest?.characters ?? []);
+const allAssists = computed<PackCharacter[]>(() => props.manifest?.assists ?? []);
+
+const assistLabel = computed(() =>
+  packRegistry.resolveLocalizedAssistLabel(props.manifest?.assistLabel ?? props.pack.assistLabel),
+);
+
+const packFormat = computed(() => resolvePackFormat(props.manifest?.format ?? props.pack.format));
+
+const hasAssists = computed(() => allAssists.value.length > 0 || (props.pack.assistCount ?? 0) > 0);
+
+const formatBadgeText = computed(() => {
+  if (packFormat.value.charactersPerSide > 1) {
+    const base = t('packsFormatTagBadge', { count: packFormat.value.charactersPerSide });
+    return packFormat.value.maxPlayersPerSide > 1 ? `${base} · ${t('packsFormatDuoSuffix')}` : base;
+  }
+  if (hasAssists.value) {
+    return t('packsFormatAssistBadge', { role: assistLabel.value.singular });
+  }
+  return t('packsFormatStandardBadge');
+});
+
+watch(hasAssists, (nextHasAssists) => {
+  if (!nextHasAssists && rosterTab.value === 'assist') {
+    rosterTab.value = 'character';
+  }
+});
+
+watch(rosterTab, () => {
+  rosterFilter.value = 'all';
+});
 
 const installedCharSlugs = computed(() =>
   isInstalled.value ? new Set(allCharacters.value.map((c) => c.slug)) : new Set<string>(),
 );
 
-const baseCount = computed(() => allCharacters.value.filter((c) => !c.dlc).length);
-const dlcCount = computed(() => allCharacters.value.filter((c) => Boolean(c.dlc)).length);
+const installedAssistSlugs = computed(() =>
+  isInstalled.value ? new Set(allAssists.value.map((c) => c.slug)) : new Set<string>(),
+);
+
+const activeRosterList = computed<PackCharacter[]>(() =>
+  rosterTab.value === 'assist' ? allAssists.value : allCharacters.value,
+);
+
+const charDlcCount = computed(() => allCharacters.value.filter((c) => Boolean(c.dlc)).length);
+const assistDlcCount = computed(() => allAssists.value.filter((c) => Boolean(c.dlc)).length);
+
+const dlcCount = computed(() =>
+  rosterTab.value === 'assist' ? assistDlcCount.value : charDlcCount.value,
+);
+const baseCount = computed(() => activeRosterList.value.length - dlcCount.value);
 
 const filteredCharacters = computed<PackCharacter[]>(() => {
   const q = (rosterSearch.value ?? '').trim().toLowerCase();
-  return allCharacters.value.filter((char) => {
+  return activeRosterList.value.filter((char) => {
     if (rosterFilter.value === 'base' && char.dlc) return false;
     if (rosterFilter.value === 'dlc' && !char.dlc) return false;
     if (q && !char.name.toLowerCase().includes(q) && !char.slug.toLowerCase().includes(q)) {
@@ -125,39 +179,109 @@ const filteredCharacters = computed<PackCharacter[]>(() => {
   });
 });
 
-const getCharacterImageUrl = (charSlug: string, isThumb = false): string => {
-  const packId = props.pack.id;
+const rosterSearchPlaceholder = computed(() =>
+  rosterTab.value === 'assist'
+    ? t('packsRosterAssistSearchPlaceholder', { role: assistLabel.value.plural.toLowerCase() })
+    : t('packsRosterSearchPlaceholder'),
+);
 
-  if (installedCharSlugs.value.has(charSlug)) {
-    return packRegistry.getLocalCharacterImageUrl(packId, charSlug, isThumb);
+const rosterEmptyFilteredText = computed(() =>
+  rosterTab.value === 'assist'
+    ? t('packsRosterAssistEmptyFiltered', { role: assistLabel.value.plural.toLowerCase() })
+    : t('packsRosterEmptyFiltered'),
+);
+
+const mapCardItems = (list: PackCharacter[], kind: PackAssetKind) => {
+  const installedSet = kind === 'assist' ? installedAssistSlugs.value : installedCharSlugs.value;
+  return list.map((character) => {
+    const locallyInstalled = installedSet.has(character.slug);
+    return {
+      character,
+      thumbUrl: packRegistry.resolveEntryImageUrl(
+        props.pack.id,
+        character.slug,
+        kind,
+        locallyInstalled,
+        true,
+      ),
+      fullUrl: packRegistry.resolveEntryImageUrl(
+        props.pack.id,
+        character.slug,
+        kind,
+        locallyInstalled,
+        false,
+      ),
+    };
+  });
+};
+
+const filteredRosterCards = computed(() => mapCardItems(filteredCharacters.value, rosterTab.value));
+
+const addedDiffSections = computed(() => {
+  if (!updateDiff.value) return [];
+  const sections: Array<{
+    key: string;
+    title: string;
+    kind: PackAssetKind;
+    list: PackCharacter[];
+    items: ReturnType<typeof mapCardItems>;
+  }> = [];
+  if (updateDiff.value.added.length > 0) {
+    sections.push({
+      key: 'character',
+      title: `${t('packsNewCharactersTitle')} (${updateDiff.value.added.length})`,
+      kind: 'character',
+      list: updateDiff.value.added,
+      items: mapCardItems(updateDiff.value.added, 'character'),
+    });
   }
-  const suffix = isThumb ? '-thumb' : '';
-  return packRegistry.getCharacterImageRepoUrl(packId, charSlug + suffix, 'webp');
-};
-
-const handleThumbError = (charSlug: string, event: Event) => {
-  const imgElement = event.target as HTMLImageElement;
-  const originalUrl = getCharacterImageUrl(charSlug, false);
-
-  if (imgElement.src !== originalUrl && imgElement.src.includes('-thumb')) {
-    imgElement.src = originalUrl;
-  } else {
-    imageLoadErrors[charSlug] = true;
+  if (updateDiff.value.addedAssists.length > 0) {
+    sections.push({
+      key: 'assist',
+      title: `${t('packsNewAssistsTitle', { role: assistLabel.value.plural })} (${updateDiff.value.addedAssists.length})`,
+      kind: 'assist',
+      list: updateDiff.value.addedAssists,
+      items: mapCardItems(updateDiff.value.addedAssists, 'assist'),
+    });
   }
+  return sections;
+});
+
+const removedDiffSections = computed(() => {
+  if (!updateDiff.value) return [];
+  const sections: Array<{ key: string; title: string; items: PackCharacter[] }> = [];
+  if (updateDiff.value.removed.length > 0) {
+    sections.push({
+      key: 'character',
+      title: t('packsDiffRemovedTitle'),
+      items: updateDiff.value.removed,
+    });
+  }
+  if (updateDiff.value.removedAssists.length > 0) {
+    sections.push({
+      key: 'assist',
+      title: t('packsDiffRemovedAssistsTitle', { role: assistLabel.value.plural }),
+      items: updateDiff.value.removedAssists,
+    });
+  }
+  return sections;
+});
+
+const openPreview = (character: PackCharacter, list: PackCharacter[], kind: PackAssetKind) => {
+  emit('previewCharacter', { character, list, kind });
 };
 
-const openPreview = (character: PackCharacter, list: PackCharacter[]) => {
-  if (imageLoadErrors[character.slug]) return;
-  emit('previewCharacter', { character, list });
-};
-
-const getInitials = (name: string): string =>
-  name
-    .split(/\s+/)
-    .map((word) => word[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase();
+const totalDiffAdded = computed(() =>
+  updateDiff.value ? updateDiff.value.added.length + updateDiff.value.addedAssists.length : 0,
+);
+const totalDiffUpdatedArt = computed(() =>
+  updateDiff.value
+    ? updateDiff.value.updatedArt.length + updateDiff.value.updatedArtAssists.length
+    : 0,
+);
+const totalDiffRemoved = computed(() =>
+  updateDiff.value ? updateDiff.value.removed.length + updateDiff.value.removedAssists.length : 0,
+);
 
 const formatDelta = (bytes: number): string => {
   if (bytes === 0) return '0 B';
@@ -456,9 +580,40 @@ const integrityIssuePaths = computed(() => {
             <span class="text-white text-weight-medium">
               {{ allCharacters.length || pack.characterCount }}
             </span>
-            <span v-if="dlcCount > 0" class="text-caption text-orange-4">
-              ({{ dlcCount }} DLC)
+            <span v-if="charDlcCount > 0" class="text-caption text-orange-4">
+              ({{ charDlcCount }} DLC)
             </span>
+          </div>
+        </div>
+
+        <template v-if="hasAssists">
+          <div class="metric-divider" />
+
+          <div class="metric-item">
+            <div class="metric-item__label">
+              <QIcon name="group_add" size="12px" class="q-mr-xs" />
+              {{ assistLabel.plural }}
+            </div>
+            <div class="metric-item__value">
+              <span class="text-white text-weight-medium">
+                {{ allAssists.length || pack.assistCount }}
+              </span>
+              <span v-if="assistDlcCount > 0" class="text-caption text-orange-4">
+                ({{ assistDlcCount }} DLC)
+              </span>
+            </div>
+          </div>
+        </template>
+
+        <div class="metric-divider" />
+
+        <div class="metric-item">
+          <div class="metric-item__label">
+            <QIcon name="groups_2" size="12px" class="q-mr-xs" />
+            {{ t('packsFormatLabel') }}
+          </div>
+          <div class="metric-item__value">
+            <span class="text-white text-weight-medium">{{ formatBadgeText }}</span>
           </div>
         </div>
       </div>
@@ -538,14 +693,14 @@ const integrityIssuePaths = computed(() => {
             <span>{{ t('packsUpdateDiffTitle') }}</span>
           </div>
           <div v-if="updateDiff" class="row items-center q-gutter-xs">
-            <QBadge v-if="updateDiff.added.length > 0" color="positive" text-color="white">
-              +{{ updateDiff.added.length }} {{ t('packsDiffAdded') }}
+            <QBadge v-if="totalDiffAdded > 0" color="positive" text-color="white">
+              +{{ totalDiffAdded }} {{ t('packsDiffAdded') }}
             </QBadge>
-            <QBadge v-if="updateDiff.updatedArt.length > 0" color="info" text-color="dark">
-              {{ updateDiff.updatedArt.length }} {{ t('packsDiffUpdatedArt') }}
+            <QBadge v-if="totalDiffUpdatedArt > 0" color="info" text-color="dark">
+              {{ totalDiffUpdatedArt }} {{ t('packsDiffUpdatedArt') }}
             </QBadge>
-            <QBadge v-if="updateDiff.removed.length > 0" color="negative" text-color="white">
-              -{{ updateDiff.removed.length }} {{ t('packsDiffRemoved') }}
+            <QBadge v-if="totalDiffRemoved > 0" color="negative" text-color="white">
+              -{{ totalDiffRemoved }} {{ t('packsDiffRemoved') }}
             </QBadge>
             <QBadge color="grey-8" text-color="grey-2">
               {{ formatDelta(updateDiff.sizeDeltaBytes) }}
@@ -562,63 +717,36 @@ const integrityIssuePaths = computed(() => {
         </div>
 
         <template v-else-if="updateDiff">
-          <div v-if="updateDiff.added.length > 0" class="q-mt-sm">
+          <div v-for="section in addedDiffSections" :key="`added-${section.key}`" class="q-mt-sm">
             <div class="text-caption text-grey-4 q-mb-xs text-weight-medium">
-              {{ t('packsNewCharactersTitle') }} ({{ updateDiff.added.length }})
+              {{ section.title }}
             </div>
             <div class="roster-grid roster-grid--compact">
-              <QCard
-                v-for="char in updateDiff.added"
-                :key="char.slug"
-                class="glass-panel char-card char-card--new text-center"
-                :class="{ 'cursor-pointer': !imageLoadErrors[char.slug] }"
-                @click="openPreview(char, updateDiff.added)"
-              >
-                <div class="char-avatar-container">
-                  <div
-                    v-if="imageLoadErrors[char.slug]"
-                    class="char-avatar-placeholder"
-                    :style="{
-                      background: `linear-gradient(135deg, ${pack.palette.start}, ${pack.palette.end})`,
-                    }"
-                  >
-                    <span class="placeholder-text">{{ getInitials(char.name) }}</span>
-                  </div>
-                  <img
-                    v-else
-                    :src="getCharacterImageUrl(char.slug, true)"
-                    class="char-avatar-img img-fade-in"
-                    alt=""
-                    decoding="async"
-                    @error="handleThumbError(char.slug, $event)"
-                  />
-                  <QBadge
-                    v-if="char.dlc"
-                    color="orange"
-                    floating
-                    class="dlc-badge text-weight-bold"
-                  >
-                    DLC
-                  </QBadge>
-                </div>
-                <div class="char-name-container q-pa-xs">
-                  <div class="char-name text-weight-bold text-white text-caption">
-                    {{ char.name }}
-                    <QTooltip>{{ char.name }}</QTooltip>
-                  </div>
-                </div>
-              </QCard>
+              <PackRosterCard
+                v-for="item in section.items"
+                :key="`added-${section.key}-${item.character.slug}`"
+                :character="item.character"
+                :thumb-url="item.thumbUrl"
+                :full-url="item.fullUrl"
+                :palette="pack.palette"
+                is-new
+                compact
+                @select="openPreview($event, section.list, section.kind)"
+              />
             </div>
           </div>
 
-          <div v-if="updateDiff.updatedArt.length > 0" class="q-mt-sm">
+          <div
+            v-if="updateDiff.updatedArt.length > 0 || updateDiff.updatedArtAssists.length > 0"
+            class="q-mt-sm"
+          >
             <div class="text-caption text-grey-4 q-mb-xs text-weight-medium">
               {{ t('packsDiffUpdatedArtTitle') }}
             </div>
             <div class="diff-chips">
               <QChip
                 v-for="char in updateDiff.updatedArt"
-                :key="char.slug"
+                :key="`upd-char-${char.slug}`"
                 dense
                 size="sm"
                 color="info"
@@ -627,17 +755,28 @@ const integrityIssuePaths = computed(() => {
               >
                 {{ char.name }}
               </QChip>
+              <QChip
+                v-for="char in updateDiff.updatedArtAssists"
+                :key="`upd-assist-${char.slug}`"
+                dense
+                size="sm"
+                color="info"
+                text-color="dark"
+                icon="group_add"
+              >
+                {{ char.name }} ({{ assistLabel.singular }})
+              </QChip>
             </div>
           </div>
 
-          <div v-if="updateDiff.removed.length > 0" class="q-mt-sm">
+          <div v-for="section in removedDiffSections" :key="`rem-${section.key}`" class="q-mt-sm">
             <div class="text-caption text-grey-4 q-mb-xs text-weight-medium">
-              {{ t('packsDiffRemovedTitle') }}
+              {{ section.title }}
             </div>
             <div class="diff-chips">
               <QChip
-                v-for="char in updateDiff.removed"
-                :key="char.slug"
+                v-for="char in section.items"
+                :key="`rem-${section.key}-${char.slug}`"
                 dense
                 size="sm"
                 color="negative"
@@ -650,11 +789,7 @@ const integrityIssuePaths = computed(() => {
           </div>
 
           <div
-            v-if="
-              updateDiff.added.length === 0 &&
-              updateDiff.updatedArt.length === 0 &&
-              updateDiff.removed.length === 0
-            "
+            v-if="totalDiffAdded === 0 && totalDiffUpdatedArt === 0 && totalDiffRemoved === 0"
             class="text-caption text-grey-4"
           >
             {{ t('packsDiffMetadataOnly') }}
@@ -665,19 +800,50 @@ const integrityIssuePaths = computed(() => {
       <div class="roster-section">
         <div class="roster-toolbar q-mb-md">
           <div class="row items-center q-gutter-sm">
-            <div class="text-subtitle1 text-weight-bold text-white">
+            <div v-if="allAssists.length > 0" class="roster-segmented" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                :aria-selected="rosterTab === 'character'"
+                class="roster-segmented__btn"
+                :class="{ 'is-active': rosterTab === 'character' }"
+                @click="rosterTab = 'character'"
+              >
+                <span>{{ t('packsRosterTabPlayable') }}</span>
+                <span class="roster-segmented__count">{{ allCharacters.length }}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                :aria-selected="rosterTab === 'assist'"
+                class="roster-segmented__btn roster-segmented__btn--assist"
+                :class="{ 'is-active': rosterTab === 'assist' }"
+                @click="rosterTab = 'assist'"
+              >
+                <span>{{ assistLabel.plural }}</span>
+                <span class="roster-segmented__count">{{ allAssists.length }}</span>
+              </button>
+            </div>
+            <div v-else class="text-subtitle1 text-weight-bold text-white">
               {{ t('packsRosterTitle') }}
             </div>
-            <QBadge color="grey-8" text-color="grey-3" rounded>
+            <QBadge
+              v-if="
+                allAssists.length === 0 || filteredCharacters.length !== activeRosterList.length
+              "
+              color="grey-8"
+              text-color="grey-3"
+              rounded
+            >
               {{
-                filteredCharacters.length === allCharacters.length
-                  ? allCharacters.length || pack.characterCount
-                  : `${filteredCharacters.length} / ${allCharacters.length}`
+                filteredCharacters.length === activeRosterList.length
+                  ? activeRosterList.length || pack.characterCount
+                  : `${filteredCharacters.length} / ${activeRosterList.length}`
               }}
             </QBadge>
           </div>
 
-          <div v-if="allCharacters.length > 0" class="roster-toolbar__filters">
+          <div v-if="activeRosterList.length > 0" class="roster-toolbar__filters">
             <QInput
               v-model="rosterSearch"
               dense
@@ -687,7 +853,7 @@ const integrityIssuePaths = computed(() => {
               debounce="120"
               color="primary"
               class="desk-field desk-field--compact roster-search-input"
-              :placeholder="t('packsRosterSearchPlaceholder')"
+              :placeholder="rosterSearchPlaceholder"
             >
               <template #prepend>
                 <QIcon name="search" size="15px" />
@@ -704,7 +870,7 @@ const integrityIssuePaths = computed(() => {
                 @click="rosterFilter = 'all'"
               >
                 <span>{{ t('packsRosterFilterAll') }}</span>
-                <span class="roster-segmented__count">{{ allCharacters.length }}</span>
+                <span class="roster-segmented__count">{{ activeRosterList.length }}</span>
               </button>
               <button
                 type="button"
@@ -742,50 +908,21 @@ const integrityIssuePaths = computed(() => {
         >
           <QIcon name="search_off" size="32px" class="q-mb-xs" />
           <div class="text-caption">
-            {{ t('packsRosterEmptyFiltered') }}
+            {{ rosterEmptyFilteredText }}
           </div>
         </div>
 
         <div v-else-if="manifest" class="roster-grid">
-          <QCard
-            v-for="char in filteredCharacters"
-            :key="char.slug"
-            class="glass-panel char-card text-center"
-            :class="{ 'cursor-pointer': !imageLoadErrors[char.slug] }"
-            @click="openPreview(char, filteredCharacters)"
-          >
-            <div class="char-avatar-container">
-              <div
-                v-if="imageLoadErrors[char.slug]"
-                class="char-avatar-placeholder"
-                :style="{
-                  background: `linear-gradient(135deg, ${pack.palette.start}, ${pack.palette.end})`,
-                }"
-              >
-                <span class="placeholder-text">{{ getInitials(char.name) }}</span>
-              </div>
-              <img
-                v-else
-                :src="getCharacterImageUrl(char.slug, true)"
-                class="char-avatar-img img-fade-in"
-                alt=""
-                loading="lazy"
-                decoding="async"
-                @error="handleThumbError(char.slug, $event)"
-              />
-
-              <QBadge v-if="char.dlc" color="orange" floating class="dlc-badge text-weight-bold">
-                DLC
-              </QBadge>
-            </div>
-
-            <div class="char-name-container q-pa-sm">
-              <div class="char-name text-weight-bold text-white text-caption">
-                {{ char.name }}
-                <QTooltip>{{ char.name }}</QTooltip>
-              </div>
-            </div>
-          </QCard>
+          <PackRosterCard
+            v-for="item in filteredRosterCards"
+            :key="`${rosterTab}-${item.character.slug}`"
+            :character="item.character"
+            :thumb-url="item.thumbUrl"
+            :full-url="item.fullUrl"
+            :palette="pack.palette"
+            lazy
+            @select="openPreview($event, filteredCharacters, rosterTab)"
+          />
         </div>
       </div>
     </QCardSection>
@@ -1144,6 +1281,12 @@ const integrityIssuePaths = computed(() => {
   color: #ffb74d;
 }
 
+.roster-segmented__btn--assist.is-active {
+  background: color-mix(in srgb, var(--q-info) 16%, transparent);
+  border-color: color-mix(in srgb, var(--q-info) 45%, transparent);
+  color: var(--q-info);
+}
+
 .roster-segmented__count {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
@@ -1160,77 +1303,5 @@ const integrityIssuePaths = computed(() => {
 .roster-grid--compact {
   grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
   gap: 8px;
-}
-
-.char-card {
-  border-radius: 8px !important;
-  background: rgba(0, 0, 0, 0.22) !important;
-  overflow: hidden;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 116px;
-  transition:
-    transform 0.16s ease,
-    border-color 0.16s ease,
-    box-shadow 0.16s ease;
-}
-
-.char-card:hover {
-  transform: translateY(-2px);
-  border-color: var(--q-primary) !important;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3) !important;
-}
-
-.char-card--new {
-  border-color: rgba(33, 186, 69, 0.4);
-}
-
-.char-avatar-container {
-  aspect-ratio: 16 / 10;
-  position: relative;
-  overflow: hidden;
-  background: var(--bg-subtle);
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.char-avatar-img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.char-avatar-placeholder {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.placeholder-text {
-  font-size: 1.4rem;
-  font-weight: bold;
-  color: white;
-  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.4);
-}
-
-.dlc-badge {
-  top: 4px;
-  right: 4px;
-  padding: 2px 4px;
-  font-size: 0.62rem;
-}
-
-.char-name-container {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 32px;
-}
-
-.char-name {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  width: 100%;
 }
 </style>

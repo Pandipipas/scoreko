@@ -19,15 +19,21 @@ const isDiscreteChange = (prev: unknown, next: unknown): boolean => {
     for (const key of allKeys) {
       const v1 = prevObj[key];
       const v2 = nextObj[key];
-      if (Object.is(v1, v2)) continue;
+      if (isEqual(v1, v2)) continue;
       if (typeof v1 === 'number' || typeof v2 === 'number') return true;
       if (typeof v1 === 'boolean' || typeof v2 === 'boolean') return true;
+      if (Array.isArray(v1) || Array.isArray(v2)) return true;
+      if (key.endsWith('Partner') && isDiscreteChange(v1, v2)) {
+        return true;
+      }
       if (
         key === 'game' ||
         key.endsWith('Id') ||
         key.endsWith('Status') ||
         key === 'character' ||
-        key.endsWith('Character')
+        key.endsWith('Character') ||
+        key === 'assist' ||
+        key.endsWith('Assist')
       ) {
         return true;
       }

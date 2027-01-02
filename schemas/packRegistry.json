@@ -20,6 +20,25 @@
           "totalSizeBytes": { "type": "number" },
           "logoPath": { "type": "string" },
           "characterCount": { "type": "number" },
+          "assistCount": { "type": "number" },
+          "assistLabel": {
+            "type": "object",
+            "properties": {
+              "singular": { "type": "string" },
+              "plural": { "type": "string" }
+            },
+            "required": ["singular", "plural"],
+            "additionalProperties": false
+          },
+          "format": {
+            "type": "object",
+            "properties": {
+              "charactersPerSide": { "type": "number" },
+              "maxPlayersPerSide": { "type": "number" },
+              "defaultPlayersPerSide": { "type": "number" }
+            },
+            "additionalProperties": false
+          },
           "palette": {
             "type": "object",
             "properties": {

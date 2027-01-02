@@ -12,8 +12,10 @@ import { getFlagSvgUrl } from '../../util/flags';
 import {
   findPackByGameName,
   getSideMatchProgress,
+  getSidePlayerNumbers,
   getBannerCountryCode,
   getBannerPalette,
+  resolveSidePartnerIdentity,
   type SideMatchProgress,
 } from '../../util/scoreboard-banner';
 import { TOUR_DEMO_SCOREBOARD } from '../../util/tour-demo-data';
@@ -23,21 +25,32 @@ defineOptions({ name: 'ScoreboardBanner' });
 type Side = 'left' | 'right';
 type ScoreAnim = '' | 'is-score-up' | 'is-score-down';
 
-interface BannerSideView {
-  side: Side;
-  fallbackLabel: string;
+interface BannerPortraitSlot {
+  slotIndex: number;
+  src: string;
+  offset: string;
+  zIndex: number;
+}
+
+interface BannerIdentityCard {
+  slotIndex: number;
   displayName: string;
-  headline: string;
+  fallbackLabel: string;
   teamName: string;
   flagUrl: string | null;
   countryCode: string;
-  characterLabel: string;
-  characterImage: string;
-  characterDlc: boolean;
+  showBracketBadge: boolean;
+  hasData: boolean;
+}
+
+interface BannerSideView {
+  side: Side;
+  duoActive: boolean;
+  identityCards: BannerIdentityCard[];
+  portraitSlots: BannerPortraitSlot[];
   bracketStatus: 'W' | 'L' | '';
   score: number;
   progress: SideMatchProgress;
-  hasData: boolean;
 }
 
 const scoreboardStore = useScoreboardStore();
@@ -61,21 +74,33 @@ const isTourDemo = computed(() => {
 });
 
 const {
-  characterOptions,
+  charactersPerSide,
+  supportsDuo,
+  hasAssists,
   characterOptionsMap,
   leftCharacterImage,
   rightCharacterImage,
   leftCharacterInput,
   rightCharacterInput,
+  leftAssistImage,
+  rightAssistImage,
+  getSlotImage,
 } = inject(CHARACTER_GAME_KEY)!;
 
 const heroLoadError = ref(false);
 const logoLoadError = ref(false);
-const imageLoadErrors = ref<Record<Side, boolean>>({ left: false, right: false });
+const portraitLoadErrors = ref<Record<string, boolean>>({});
 const scoreAnim = ref<Record<Side, ScoreAnim>>({ left: '', right: '' });
 const scoreAnimTimers: Record<Side, ReturnType<typeof setTimeout> | undefined> = {
   left: undefined,
   right: undefined,
+};
+
+const getPortraitErrorKey = (side: Side, slotIndex: number, src: string) =>
+  `${side}:${slotIndex}:${src}`;
+
+const markPortraitError = (side: Side, slotIndex: number, src: string) => {
+  portraitLoadErrors.value[getPortraitErrorKey(side, slotIndex, src)] = true;
 };
 
 const activePack = computed(() =>
@@ -91,22 +116,14 @@ watch(
   () => {
     heroLoadError.value = false;
     logoLoadError.value = false;
+    portraitLoadErrors.value = {};
   },
 );
 
 watch(isTourDemo, () => {
   heroLoadError.value = false;
   logoLoadError.value = false;
-  imageLoadErrors.value.left = false;
-  imageLoadErrors.value.right = false;
-});
-
-watch(leftCharacterImage, () => {
-  imageLoadErrors.value.left = false;
-});
-
-watch(rightCharacterImage, () => {
-  imageLoadErrors.value.right = false;
+  portraitLoadErrors.value = {};
 });
 
 const heroUrl = computed(() => {
@@ -194,6 +211,14 @@ onBeforeUnmount(() => {
   if (scoreAnimTimers.right) clearTimeout(scoreAnimTimers.right);
 });
 
+const getPortraitOffsets = (count: number): string[] => {
+  if (count <= 1) return ['0%'];
+  if (count === 2) return ['0%', '42%'];
+  if (count === 3) return ['0%', '26%', '52%'];
+  if (count === 4) return ['0%', '18%', '36%', '54%'];
+  return Array.from({ length: count }, (_, idx) => `${Math.round((idx / (count - 1)) * 54)}%`);
+};
+
 const buildSideData = (side: Side): BannerSideView => {
   const isLeft = side === 'left';
   if (isTourDemo.value) {
@@ -210,25 +235,33 @@ const buildSideData = (side: Side): BannerSideView => {
     const rawDemoCharImage = isLeft
       ? demoAssets.leftCharacterImage.value
       : demoAssets.rightCharacterImage.value;
-    const demoCharImage = imageLoadErrors.value[side] ? '' : rawDemoCharImage;
-    const demoCharLabel = isLeft
-      ? demoAssets.leftCharacterLabel.value
-      : demoAssets.rightCharacterLabel.value;
+    const demoCharImage =
+      rawDemoCharImage && !portraitLoadErrors.value[getPortraitErrorKey(side, 0, rawDemoCharImage)]
+        ? rawDemoCharImage
+        : '';
+    const fallbackLabel = t(isLeft ? 'scoreboardLeft' : 'scoreboardRight');
+    const flagUrl = getFlagSvgUrl(countryCode);
     return {
       side,
-      fallbackLabel: t(isLeft ? 'scoreboardLeft' : 'scoreboardRight'),
-      displayName,
-      headline: displayName,
-      teamName,
-      flagUrl: getFlagSvgUrl(countryCode),
-      countryCode,
-      characterLabel: demoCharLabel,
-      characterImage: demoCharImage,
-      characterDlc: false,
+      duoActive: false,
+      identityCards: [
+        {
+          slotIndex: 0,
+          displayName,
+          fallbackLabel,
+          teamName,
+          flagUrl,
+          countryCode,
+          showBracketBadge: true,
+          hasData: true,
+        },
+      ] satisfies BannerIdentityCard[],
+      portraitSlots: demoCharImage
+        ? [{ slotIndex: 0, src: demoCharImage, offset: '0%', zIndex: 10 }]
+        : [],
       bracketStatus,
       score,
       progress: getSideMatchProgress(score, opponentScore, TOUR_DEMO_SCOREBOARD.targetWins),
-      hasData: true,
     };
   }
 
@@ -238,10 +271,48 @@ const buildSideData = (side: Side): BannerSideView => {
   const nameOverride = isLeft ? sb.leftNameOverride : sb.rightNameOverride;
   const teamOverride = isLeft ? sb.leftTeamOverride : sb.rightTeamOverride;
   const countryOverride = isLeft ? sb.leftCountryOverride : sb.rightCountryOverride;
+  const leftDuoActive = supportsDuo.value && sb.leftDuoEnabled;
+  const duoActive = supportsDuo.value && (isLeft ? sb.leftDuoEnabled : sb.rightDuoEnabled);
+  const partnerIdentity = duoActive
+    ? resolveSidePartnerIdentity(isLeft ? sb.leftPartner : sb.rightPartner, playersStore.players)
+    : { name: '', team: '', country: '' };
+  const partnerDisplayName = partnerIdentity.name;
+  const partnerTeamName = partnerIdentity.team;
+  const partnerCountryCode = partnerIdentity.country;
+  const partnerFlagUrl = partnerCountryCode ? getFlagSvgUrl(partnerCountryCode) : null;
+
   const characterSlug = isLeft ? sb.leftCharacter : sb.rightCharacter;
   const characterInput = isLeft ? leftCharacterInput.value : rightCharacterInput.value;
-  const rawImage = isLeft ? leftCharacterImage.value : rightCharacterImage.value;
-  const characterImage = imageLoadErrors.value[side] ? '' : rawImage;
+
+  const rawPortraits: Array<{ slotIndex: number; src: string }> = [];
+  const totalSlots = Math.max(1, charactersPerSide.value);
+  for (let slotIndex = 0; slotIndex < totalSlots; slotIndex++) {
+    const rawSrc =
+      slotIndex === 0
+        ? isLeft
+          ? leftCharacterImage.value
+          : rightCharacterImage.value
+        : getSlotImage(side, slotIndex);
+    if (rawSrc && !portraitLoadErrors.value[getPortraitErrorKey(side, slotIndex, rawSrc)]) {
+      rawPortraits.push({ slotIndex, src: rawSrc });
+    }
+  }
+
+  if (hasAssists.value) {
+    const assistSrc = isLeft ? leftAssistImage.value : rightAssistImage.value;
+    if (assistSrc && !portraitLoadErrors.value[getPortraitErrorKey(side, totalSlots, assistSrc)]) {
+      rawPortraits.push({ slotIndex: totalSlots, src: assistSrc });
+    }
+  }
+
+  const offsets = getPortraitOffsets(rawPortraits.length);
+  const portraitSlots: BannerPortraitSlot[] = rawPortraits.map((entry, idx) => ({
+    slotIndex: entry.slotIndex,
+    src: entry.src,
+    offset: offsets[idx] ?? '0%',
+    zIndex: 10 - idx,
+  }));
+
   const rawBracketStatus = isLeft ? sb.leftBracketStatus : sb.rightBracketStatus;
   const bracketStatus =
     rawBracketStatus === 'W' || rawBracketStatus === 'L' ? rawBracketStatus : '';
@@ -254,30 +325,72 @@ const buildSideData = (side: Side): BannerSideView => {
   const flagUrl = countryCode ? getFlagSvgUrl(countryCode) : null;
   const characterOption = characterSlug ? characterOptionsMap.value.get(characterSlug) : undefined;
   const characterLabel = characterOption?.label || characterInput || '';
-  const characterDlc = Boolean(characterOption?.dlc);
+
   const fallbackLabel = t(isLeft ? 'scoreboardLeft' : 'scoreboardRight');
   const headline = displayName || characterLabel || fallbackLabel;
+  const { primary: primaryNumber, secondary: secondaryNumber } = getSidePlayerNumbers(
+    side,
+    leftDuoActive,
+  );
+
   const targetWins = showFormatPips.value ? bracketStore.activeMatchFormat.targetWins : 0;
   const progress = getSideMatchProgress(score, opponentScore, targetWins);
   const hasData = Boolean(
-    displayName || teamName || characterLabel || characterImage || flagUrl || bracketStatus,
+    displayName ||
+    partnerDisplayName ||
+    teamName ||
+    partnerTeamName ||
+    characterLabel ||
+    portraitSlots.length > 0 ||
+    flagUrl ||
+    partnerFlagUrl ||
+    bracketStatus,
   );
+
+  const identityCards: BannerIdentityCard[] = duoActive
+    ? [
+        {
+          slotIndex: 0,
+          displayName,
+          fallbackLabel: t('scoreboardPlayerSlotLabel', { slot: String(primaryNumber) }),
+          teamName,
+          flagUrl,
+          countryCode,
+          showBracketBadge: true,
+          hasData: Boolean(displayName || teamName || flagUrl || bracketStatus),
+        },
+        {
+          slotIndex: 1,
+          displayName: partnerDisplayName,
+          fallbackLabel: t('scoreboardPlayerSlotLabel', { slot: String(secondaryNumber) }),
+          teamName: partnerTeamName,
+          flagUrl: partnerFlagUrl,
+          countryCode: partnerCountryCode,
+          showBracketBadge: false,
+          hasData: Boolean(partnerDisplayName || partnerTeamName || partnerFlagUrl),
+        },
+      ]
+    : [
+        {
+          slotIndex: 0,
+          displayName: hasData ? headline : '',
+          fallbackLabel,
+          teamName,
+          flagUrl,
+          countryCode,
+          showBracketBadge: true,
+          hasData,
+        },
+      ];
 
   return {
     side,
-    fallbackLabel,
-    displayName,
-    headline,
-    teamName,
-    flagUrl,
-    countryCode,
-    characterLabel,
-    characterImage,
-    characterDlc,
+    duoActive,
+    identityCards,
+    portraitSlots,
     bracketStatus,
     score,
     progress,
-    hasData,
   };
 };
 
@@ -365,7 +478,6 @@ const getStatusTooltip = (status: 'W' | 'L') =>
       :class="[
         `scoreboard-banner__side--${item.side}`,
         {
-          'scoreboard-banner__side--has-character': Boolean(item.characterImage),
           'scoreboard-banner__side--leading': item.progress.isLeading,
           'scoreboard-banner__side--match-point': item.progress.isMatchPoint,
           'scoreboard-banner__side--winner': item.progress.isSetWon,
@@ -373,95 +485,115 @@ const getStatusTooltip = (status: 'W' | 'L') =>
       ]"
     >
       <div class="scoreboard-banner__portrait-clip" aria-hidden="true">
-        <div class="scoreboard-banner__image-wrap">
-          <Transition :name="`portrait-${item.side}`" mode="out-in">
-            <img
-              v-if="item.characterImage"
-              :key="item.characterImage"
-              :src="item.characterImage"
-              :class="`scoreboard-banner__image scoreboard-banner__image--${item.side}`"
-              alt=""
-              decoding="async"
-              @error="imageLoadErrors[item.side] = true"
-            />
-            <div
-              v-else
-              :key="`empty-${item.side}`"
-              class="scoreboard-banner__empty-art"
-              :class="`scoreboard-banner__empty-art--${item.side}`"
-            >
-              <QIcon name="sports_martial_arts" class="scoreboard-banner__empty-icon" />
-            </div>
-          </Transition>
+        <div v-if="item.portraitSlots.length > 0" class="scoreboard-banner__portraits">
+          <div
+            v-for="slot in item.portraitSlots"
+            :key="`slot-${item.side}-${slot.slotIndex}`"
+            class="scoreboard-banner__portrait-anchor"
+            :class="[
+              `scoreboard-banner__portrait-anchor--${item.side}`,
+              {
+                'scoreboard-banner__portrait-anchor--secondary': slot.slotIndex > 0,
+              },
+            ]"
+            :style="{
+              '--slot-offset': slot.offset,
+              zIndex: slot.zIndex,
+            }"
+          >
+            <Transition :name="`portrait-${item.side}`" mode="out-in">
+              <img
+                :key="slot.src"
+                :src="slot.src"
+                class="scoreboard-banner__image"
+                alt=""
+                decoding="async"
+                @error="markPortraitError(item.side, slot.slotIndex, slot.src)"
+              />
+            </Transition>
+          </div>
+        </div>
+        <div v-else class="scoreboard-banner__image-wrap">
+          <div
+            class="scoreboard-banner__empty-art"
+            :class="`scoreboard-banner__empty-art--${item.side}`"
+          >
+            <QIcon name="sports_martial_arts" class="scoreboard-banner__empty-icon" />
+          </div>
         </div>
       </div>
 
-      <div class="scoreboard-banner__side-floor" aria-hidden="true" />
+      <div
+        class="scoreboard-banner__side-floor"
+        :class="{
+          'scoreboard-banner__side-floor--strong': item.portraitSlots.length > 0 || item.duoActive,
+        }"
+        aria-hidden="true"
+      />
 
       <div
-        class="scoreboard-banner__info"
-        :class="[
-          `scoreboard-banner__info--${item.side}`,
-          { 'scoreboard-banner__info--with-character': Boolean(item.characterImage) },
-        ]"
+        :class="
+          item.duoActive
+            ? ['scoreboard-banner__duo-info', `scoreboard-banner__duo-info--${item.side}`]
+            : ['scoreboard-banner__info', `scoreboard-banner__info--${item.side}`]
+        "
       >
         <div
-          v-if="item.flagUrl || item.teamName || item.bracketStatus || !item.hasData"
-          class="scoreboard-banner__identity-meta"
+          v-for="card in item.identityCards"
+          :key="`card-${item.side}-${card.slotIndex}`"
+          class="scoreboard-banner__identity-card"
+          :class="[
+            `scoreboard-banner__identity-card--${item.side}`,
+            item.duoActive
+              ? card.slotIndex === 0
+                ? 'scoreboard-banner__duo-card--outer'
+                : 'scoreboard-banner__duo-card--inner'
+              : '',
+          ]"
         >
-          <img
-            v-if="item.flagUrl"
-            :src="item.flagUrl"
-            :alt="item.countryCode"
-            class="scoreboard-banner__flag"
-          />
-          <span v-if="item.teamName" class="scoreboard-banner__team-pill">
-            {{ item.teamName }}
-          </span>
-          <span v-else-if="!item.hasData" class="scoreboard-banner__title">
-            {{ item.fallbackLabel }}
-          </span>
-          <button
-            v-if="item.bracketStatus"
-            type="button"
-            class="scoreboard-banner__bracket-badge"
-            :class="item.bracketStatus === 'W' ? 'is-winners' : 'is-losers'"
-            @click="scoreboardStore.setGrandFinalsAdvantage(item.side)"
+          <div
+            v-if="
+              card.flagUrl ||
+              card.teamName ||
+              (card.showBracketBadge && item.bracketStatus) ||
+              !card.hasData
+            "
+            class="scoreboard-banner__identity-meta"
           >
-            {{ item.bracketStatus }}
-            <QTooltip
-              class="glass-tooltip"
-              anchor="top middle"
-              self="bottom middle"
-              :offset="[0, 6]"
+            <img
+              v-if="card.flagUrl"
+              :src="card.flagUrl"
+              :alt="card.countryCode"
+              class="scoreboard-banner__flag"
+            />
+            <span v-if="card.teamName" class="scoreboard-banner__team-pill">
+              {{ card.teamName }}
+            </span>
+            <span v-if="!card.teamName && !card.hasData" class="scoreboard-banner__title">
+              {{ card.fallbackLabel }}
+            </span>
+            <button
+              v-if="card.showBracketBadge && item.bracketStatus"
+              type="button"
+              class="scoreboard-banner__bracket-badge"
+              :class="item.bracketStatus === 'W' ? 'is-winners' : 'is-losers'"
+              @click="scoreboardStore.setGrandFinalsAdvantage(item.side)"
             >
-              {{ getStatusTooltip(item.bracketStatus) }}
-            </QTooltip>
-          </button>
-        </div>
+              {{ item.bracketStatus }}
+              <QTooltip
+                class="glass-tooltip"
+                anchor="top middle"
+                self="bottom middle"
+                :offset="[0, 6]"
+              >
+                {{ getStatusTooltip(item.bracketStatus) }}
+              </QTooltip>
+            </button>
+          </div>
 
-        <div v-if="item.hasData" class="scoreboard-banner__name" :title="item.headline">
-          {{ item.headline }}
-        </div>
-
-        <div
-          v-if="item.characterLabel && (item.displayName || item.teamName)"
-          class="scoreboard-banner__character-chip"
-        >
-          <QIcon name="sports_martial_arts" size="12px" class="scoreboard-banner__character-icon" />
-          <span class="scoreboard-banner__character-name">{{ item.characterLabel }}</span>
-          <span v-if="item.characterDlc" class="scoreboard-banner__dlc-badge">DLC</span>
-        </div>
-        <div
-          v-else-if="
-            !item.characterLabel &&
-            (item.displayName || item.teamName) &&
-            characterOptions.length > 0
-          "
-          class="scoreboard-banner__character-chip scoreboard-banner__character-chip--empty"
-        >
-          <QIcon name="sports_martial_arts" size="12px" class="scoreboard-banner__character-icon" />
-          <span class="scoreboard-banner__character-name">{{ t('bannerNoCharacter') }}</span>
+          <div v-if="card.displayName" class="scoreboard-banner__name" :title="card.displayName">
+            {{ card.displayName }}
+          </div>
         </div>
       </div>
     </div>
@@ -936,7 +1068,40 @@ const getStatusTooltip = (status: 'W' | 'L') =>
   right: 0;
 }
 
+.scoreboard-banner__portraits {
+  position: absolute;
+  top: calc(var(--banner-popout) * -1);
+  bottom: 0;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.scoreboard-banner__portrait-anchor {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: clamp(220px, 64%, 400px);
+  overflow: visible;
+  pointer-events: none;
+}
+
+.scoreboard-banner__portrait-anchor--left {
+  left: var(--slot-offset, 0%);
+}
+
+.scoreboard-banner__portrait-anchor--right {
+  right: var(--slot-offset, 0%);
+}
+
+.scoreboard-banner__portrait-anchor--secondary .scoreboard-banner__image {
+  opacity: 0.94;
+}
+
 .scoreboard-banner__image {
+  position: relative;
+  display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -969,6 +1134,16 @@ const getStatusTooltip = (status: 'W' | 'L') =>
     rgba(10, 11, 17, 0.3) 56%,
     rgba(10, 11, 17, 0.78) 100%
   );
+
+  &--strong {
+    height: 54%;
+    background: linear-gradient(
+      180deg,
+      transparent 0%,
+      rgba(9, 10, 16, 0.5) 46%,
+      rgba(7, 8, 13, 0.9) 100%
+    );
+  }
 }
 
 .scoreboard-banner__side--left .scoreboard-banner__side-floor {
@@ -1000,11 +1175,59 @@ const getStatusTooltip = (status: 'W' | 'L') =>
   color: rgba(255, 255, 255, 0.08);
 }
 
+.scoreboard-banner__duo-info {
+  position: relative;
+  z-index: 3;
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 20px;
+  padding: 24px 20px 24px 24px;
+  min-width: 0;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.92);
+}
+
+.scoreboard-banner__duo-info--right {
+  padding: 24px 24px 24px 20px;
+}
+
+.scoreboard-banner__identity-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.scoreboard-banner__identity-card--left {
+  text-align: left;
+  align-items: flex-start;
+}
+
+.scoreboard-banner__identity-card--right {
+  text-align: right;
+  align-items: flex-end;
+
+  .scoreboard-banner__identity-meta {
+    flex-direction: row-reverse;
+  }
+}
+
+.scoreboard-banner__duo-info--right .scoreboard-banner__duo-card--outer {
+  order: 2;
+}
+
+.scoreboard-banner__duo-info--right .scoreboard-banner__duo-card--inner {
+  order: 1;
+}
+
 .scoreboard-banner__info {
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  gap: 7px;
   width: 100%;
   padding: 24px 24px 26px 24px;
   z-index: 3;
@@ -1012,34 +1235,6 @@ const getStatusTooltip = (status: 'W' | 'L') =>
   max-width: 100%;
   text-shadow: 0 2px 12px rgba(0, 0, 0, 0.92);
   transition: padding 0.25s ease;
-}
-
-.scoreboard-banner__info--left {
-  text-align: left;
-  align-items: flex-start;
-}
-
-.scoreboard-banner__info--right {
-  text-align: right;
-  align-items: flex-end;
-
-  .scoreboard-banner__identity-meta {
-    flex-direction: row-reverse;
-  }
-
-  .scoreboard-banner__character-chip {
-    flex-direction: row-reverse;
-  }
-}
-
-@container (min-width: 420px) {
-  .scoreboard-banner__info--with-character.scoreboard-banner__info--left {
-    padding-left: clamp(205px, 48%, 290px);
-  }
-
-  .scoreboard-banner__info--with-character.scoreboard-banner__info--right {
-    padding-right: clamp(205px, 48%, 290px);
-  }
 }
 
 .scoreboard-banner__identity-meta {
@@ -1134,52 +1329,6 @@ const getStatusTooltip = (status: 'W' | 'L') =>
   text-shadow:
     0 2px 10px rgba(0, 0, 0, 0.95),
     0 0 24px rgba(0, 0, 0, 0.65);
-}
-
-.scoreboard-banner__character-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: rgba(12, 14, 20, 0.8);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  font-size: 0.75rem;
-  font-weight: 600;
-  color: rgba(255, 255, 255, 0.88);
-  max-width: 100%;
-
-  &--empty {
-    opacity: 0.58;
-    font-weight: 500;
-    border-style: dashed;
-  }
-}
-
-.scoreboard-banner__character-icon {
-  opacity: 0.82;
-  flex-shrink: 0;
-}
-
-.scoreboard-banner__character-name {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.scoreboard-banner__dlc-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 0 4px;
-  border-radius: 3px;
-  font-size: 9px;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  line-height: 14px;
-  background: rgba(139, 92, 246, 0.24);
-  color: #c4b5fd;
-  border: 1px solid rgba(139, 92, 246, 0.5);
-  flex-shrink: 0;
 }
 
 .scoreboard-banner__center {
@@ -1609,7 +1758,8 @@ const getStatusTooltip = (status: 'W' | 'L') =>
       border-bottom-right-radius: 14px;
     }
 
-    .scoreboard-banner__image-wrap {
+    .scoreboard-banner__image-wrap,
+    .scoreboard-banner__portraits {
       top: 0;
     }
 

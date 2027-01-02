@@ -18,12 +18,13 @@ use crate::packs::downloader::{
 use crate::packs::integrity::{dir_size_bytes, inspect_pack, verify_pack};
 use crate::packs::registry::check_for_updates;
 use crate::packs::validation::{
-    validate_character_slug, validate_manifest_characters, validate_pack_id_in_dir,
+    validate_character_slug, validate_manifest, validate_pack_id_in_dir,
 };
 use crate::packs::{
-    get_character_image_repo_url, get_pack_header_url, get_pack_hero_url, get_pack_ingame_url,
-    get_pack_logo_url, get_registry_url, raw_url, sha256_hex, AvailableUpdateInfo, PackCharacter,
-    PackDownloadState, PackIntegrityReport, PackManifest, PacksConfig, PacksStorageInfo,
+    get_assist_image_repo_url, get_character_image_repo_url, get_pack_header_url,
+    get_pack_hero_url, get_pack_ingame_url, get_pack_logo_url, get_registry_url, raw_url,
+    sha256_hex, AvailableUpdateInfo, PackCharacter, PackDownloadState, PackIntegrityReport,
+    PackManifest, PacksConfig, PacksStorageInfo,
 };
 use crate::replicants::ReplicantStore;
 
@@ -411,7 +412,7 @@ impl PacksService {
         let fallback_config = (config == primary_config)
             .then(|| self.fallback_config(&config))
             .flatten();
-        validate_manifest_characters(&manifest).map_err(DownloadError::Validation)?;
+        validate_manifest(&manifest).map_err(DownloadError::Validation)?;
 
         if signal.is_aborted() {
             return Err(DownloadError::Aborted);
@@ -419,7 +420,9 @@ impl PacksService {
 
         let pack_dir = self.packs_dir.join(pack_id);
         let existing_chars_dir = pack_dir.join("characters");
+        let existing_assists_dir = pack_dir.join("assists");
         let staging_chars_dir = staging_dir.join("characters");
+        let staging_assists_dir = staging_dir.join("assists");
 
         if tokio::fs::try_exists(staging_dir).await.unwrap_or(false) {
             let _ = tokio::fs::remove_dir_all(staging_dir).await;
@@ -431,6 +434,11 @@ impl PacksService {
         tokio::fs::create_dir_all(&staging_chars_dir)
             .await
             .map_err(|e| DownloadError::Io(e.to_string()))?;
+        if !manifest.assists.is_empty() {
+            tokio::fs::create_dir_all(&staging_assists_dir)
+                .await
+                .map_err(|e| DownloadError::Io(e.to_string()))?;
+        }
 
         let serialized_manifest = serde_json::to_string_pretty(&manifest)
             .map_err(|e| DownloadError::Validation(e.to_string()))?;
@@ -504,29 +512,54 @@ impl PacksService {
             ),
         )?;
 
-        let can_reuse_existing = mode != PackDownloadMode::Install
+        let can_reuse_existing_chars = mode != PackDownloadMode::Install
             && tokio::fs::try_exists(&existing_chars_dir)
                 .await
                 .unwrap_or(false);
-        let total = manifest.characters.len();
+        let can_reuse_existing_assists = mode != PackDownloadMode::Install
+            && tokio::fs::try_exists(&existing_assists_dir)
+                .await
+                .unwrap_or(false);
+        let chars_len = manifest.characters.len();
+        let total = chars_len + manifest.assists.len();
         let completed = AtomicUsize::new(0);
         let config_ref = &config;
         let fallback_ref = fallback_config.as_ref();
         let existing_chars_ref = &existing_chars_dir;
+        let existing_assists_ref = &existing_assists_dir;
         let staging_chars_ref = &staging_chars_dir;
+        let staging_assists_ref = &staging_assists_dir;
         let completed_ref = &completed;
-
         let characters = &manifest.characters;
-        stream::iter(0..characters.len())
+        let assists = &manifest.assists;
+
+        stream::iter(0..total)
             .map(|idx| async move {
-                let character = &characters[idx];
+                let (is_assist, entry) = if idx < chars_len {
+                    (false, &characters[idx])
+                } else {
+                    (true, &assists[idx - chars_len])
+                };
                 if signal.is_aborted() {
                     return Err(DownloadError::Aborted);
                 }
 
-                let reused = if can_reuse_existing {
-                    try_reuse_existing_character(existing_chars_ref, staging_chars_ref, character)
-                        .await
+                let (can_reuse, existing_dir, staging_target_dir) = if is_assist {
+                    (
+                        can_reuse_existing_assists,
+                        existing_assists_ref,
+                        staging_assists_ref,
+                    )
+                } else {
+                    (
+                        can_reuse_existing_chars,
+                        existing_chars_ref,
+                        staging_chars_ref,
+                    )
+                };
+
+                let reused = if can_reuse {
+                    try_reuse_existing_asset(existing_dir, staging_target_dir, entry).await
                 } else {
                     false
                 };
@@ -534,21 +567,31 @@ impl PacksService {
                 if !reused {
                     let primary_res = try_save_image(
                         &self.http_client,
-                        staging_chars_ref,
-                        &character.slug,
+                        staging_target_dir,
+                        &entry.slug,
                         |suffix| {
-                            get_character_image_repo_url(
-                                config_ref,
-                                pack_id,
-                                &character.slug,
-                                "webp",
-                                suffix,
-                            )
+                            if is_assist {
+                                get_assist_image_repo_url(
+                                    config_ref,
+                                    pack_id,
+                                    &entry.slug,
+                                    "webp",
+                                    suffix,
+                                )
+                            } else {
+                                get_character_image_repo_url(
+                                    config_ref,
+                                    pack_id,
+                                    &entry.slug,
+                                    "webp",
+                                    suffix,
+                                )
+                            }
                         },
                         Some(signal),
-                        (character.size_bytes > 0).then_some(character.size_bytes),
-                        character.sha256.as_deref(),
-                        character.thumb_sha256.as_deref(),
+                        (entry.size_bytes > 0).then_some(entry.size_bytes),
+                        entry.sha256.as_deref(),
+                        entry.thumb_sha256.as_deref(),
                         self.retry_delay_ms,
                     )
                     .await;
@@ -560,25 +603,35 @@ impl PacksService {
                             if let Some(fb) = fallback_ref {
                                 warn!(
                                     "Primary repo failed for '{}/{}'; retrying via fallback {}",
-                                    pack_id, character.slug, fb.base_url
+                                    pack_id, entry.slug, fb.base_url
                                 );
                                 match try_save_image(
                                     &self.http_client,
-                                    staging_chars_ref,
-                                    &character.slug,
+                                    staging_target_dir,
+                                    &entry.slug,
                                     |suffix| {
-                                        get_character_image_repo_url(
-                                            fb,
-                                            pack_id,
-                                            &character.slug,
-                                            "webp",
-                                            suffix,
-                                        )
+                                        if is_assist {
+                                            get_assist_image_repo_url(
+                                                fb,
+                                                pack_id,
+                                                &entry.slug,
+                                                "webp",
+                                                suffix,
+                                            )
+                                        } else {
+                                            get_character_image_repo_url(
+                                                fb,
+                                                pack_id,
+                                                &entry.slug,
+                                                "webp",
+                                                suffix,
+                                            )
+                                        }
                                     },
                                     Some(signal),
-                                    (character.size_bytes > 0).then_some(character.size_bytes),
-                                    character.sha256.as_deref(),
-                                    character.thumb_sha256.as_deref(),
+                                    (entry.size_bytes > 0).then_some(entry.size_bytes),
+                                    entry.sha256.as_deref(),
+                                    entry.thumb_sha256.as_deref(),
                                     self.retry_delay_ms,
                                 )
                                 .await
@@ -597,8 +650,10 @@ impl PacksService {
 
                     if !saved {
                         return Err(DownloadError::Validation(format!(
-                            "Missing character image for '{}/{}'",
-                            pack_id, character.slug
+                            "Missing {} image for '{}/{}'",
+                            if is_assist { "assist" } else { "character" },
+                            pack_id,
+                            entry.slug
                         )));
                     }
                 }
@@ -679,6 +734,12 @@ impl PacksService {
             Ok(json!({
                 "packId": pack_id,
                 "version": manifest.game_version
+            }))
+        } else if !manifest.assists.is_empty() {
+            Ok(json!({
+                "packId": pack_id,
+                "characterCount": manifest.characters.len(),
+                "assistCount": manifest.assists.len()
             }))
         } else {
             Ok(json!({
@@ -850,22 +911,22 @@ impl PacksService {
     }
 }
 
-async fn try_reuse_existing_character(
-    existing_chars_dir: &Path,
-    staging_chars_dir: &Path,
-    character: &PackCharacter,
+async fn try_reuse_existing_asset(
+    existing_dir: &Path,
+    staging_dir: &Path,
+    entry: &PackCharacter,
 ) -> bool {
-    if !validate_character_slug(&character.slug) {
+    if !validate_character_slug(&entry.slug) {
         return false;
     }
-    let Some(ref expected_sha) = character.sha256 else {
+    let Some(ref expected_sha) = entry.sha256 else {
         return false;
     };
     if expected_sha.is_empty() {
         return false;
     }
 
-    let src_main = existing_chars_dir.join(format!("{}.webp", character.slug));
+    let src_main = existing_dir.join(format!("{}.webp", entry.slug));
     let Ok(main_bytes) = tokio::fs::read(&src_main).await else {
         return false;
     };
@@ -873,10 +934,10 @@ async fn try_reuse_existing_character(
         return false;
     }
 
-    let src_thumb = existing_chars_dir.join(format!("{}-thumb.webp", character.slug));
+    let src_thumb = existing_dir.join(format!("{}-thumb.webp", entry.slug));
     let thumb_bytes = tokio::fs::read(&src_thumb).await.ok();
 
-    if let Some(ref expected_thumb_sha) = character.thumb_sha256 {
+    if let Some(ref expected_thumb_sha) = entry.thumb_sha256 {
         if !expected_thumb_sha.is_empty() {
             let Some(ref tb) = thumb_bytes else {
                 return false;
@@ -887,21 +948,21 @@ async fn try_reuse_existing_character(
         }
     }
 
-    if character.size_bytes > 0 {
+    if entry.size_bytes > 0 {
         let total_size =
             main_bytes.len() as u64 + thumb_bytes.as_ref().map(|b| b.len() as u64).unwrap_or(0);
-        if total_size != character.size_bytes {
+        if total_size != entry.size_bytes {
             return false;
         }
     }
 
-    let dst_main = staging_chars_dir.join(format!("{}.webp", character.slug));
+    let dst_main = staging_dir.join(format!("{}.webp", entry.slug));
     if tokio::fs::write(&dst_main, &main_bytes).await.is_err() {
         return false;
     }
 
     if let Some(ref tb) = thumb_bytes {
-        let dst_thumb = staging_chars_dir.join(format!("{}-thumb.webp", character.slug));
+        let dst_thumb = staging_dir.join(format!("{}-thumb.webp", entry.slug));
         if tokio::fs::write(&dst_thumb, tb).await.is_err() {
             return false;
         }
@@ -1036,6 +1097,8 @@ mod tests {
                 start: "#000".to_string(),
                 end: "#fff".to_string(),
             },
+            format: None,
+            assist_label: None,
             default_pair: None,
             characters: vec![PackCharacter {
                 name: "Ryu".to_string(),
@@ -1045,6 +1108,7 @@ mod tests {
                 sha256: Some(sha256_hex(valid_bytes)),
                 thumb_sha256: None,
             }],
+            assists: vec![],
         };
         let manifest_json = serde_json::to_string(&manifest).unwrap();
 
@@ -1135,6 +1199,8 @@ mod tests {
                 start: "#000".to_string(),
                 end: "#fff".to_string(),
             },
+            format: None,
+            assist_label: None,
             default_pair: None,
             characters: vec![PackCharacter {
                 name: "Ryu".to_string(),
@@ -1144,6 +1210,7 @@ mod tests {
                 sha256: Some(sha256_hex(ryu_bytes)),
                 thumb_sha256: None,
             }],
+            assists: vec![],
         };
         let manifest_json = serde_json::to_string(&manifest).unwrap();
         let first_req_started = Arc::new(Notify::new());
@@ -1258,7 +1325,7 @@ mod tests {
             thumb_sha256: Some(sha256_hex(ryu_thumb)),
         };
 
-        assert!(try_reuse_existing_character(&existing_chars, &staging_chars, &character).await);
+        assert!(try_reuse_existing_asset(&existing_chars, &staging_chars, &character).await);
         assert_eq!(
             std::fs::read(staging_chars.join("ryu.webp")).unwrap(),
             ryu_bytes
@@ -1272,8 +1339,11 @@ mod tests {
                 start: "#000".to_string(),
                 end: "#fff".to_string(),
             },
+            format: None,
+            assist_label: None,
             default_pair: None,
             characters: vec![character],
+            assists: vec![],
         };
         let manifest_json = serde_json::to_string(&manifest).unwrap();
         std::fs::write(packs_dir.join("sf6").join("manifest.json"), &manifest_json).unwrap();
@@ -1423,6 +1493,8 @@ mod tests {
                 start: "#000".to_string(),
                 end: "#fff".to_string(),
             },
+            format: None,
+            assist_label: None,
             default_pair: None,
             characters: vec![PackCharacter {
                 name: "Ryu".to_string(),
@@ -1432,6 +1504,7 @@ mod tests {
                 sha256: Some(sha256_hex(ryu_bytes)),
                 thumb_sha256: None,
             }],
+            assists: vec![],
         };
         let manifest_json = serde_json::to_string(&manifest).unwrap();
 
@@ -1546,6 +1619,8 @@ mod tests {
                 start: "#000".to_string(),
                 end: "#fff".to_string(),
             },
+            format: None,
+            assist_label: None,
             default_pair: None,
             characters: vec![PackCharacter {
                 name: "Ryu".to_string(),
@@ -1555,6 +1630,7 @@ mod tests {
                 sha256: Some(sha256_hex(ryu_bytes)),
                 thumb_sha256: None,
             }],
+            assists: vec![],
         };
         let manifest_json = serde_json::to_string(&manifest).unwrap();
         let req_started = Arc::new(Notify::new());
