@@ -3135,6 +3135,142 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn fetch_and_report_2v2_set_resolves_team_entrant_for_both_participants() {
+        use axum::{routing::post, Json, Router};
+        use parking_lot::Mutex;
+        use tokio::net::TcpListener;
+
+        let reported_vars = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let reported_clone = reported_vars.clone();
+
+        let mock_app = Router::new().route(
+            "/gql",
+            post(move |Json(payload): Json<Value>| {
+                let reported = reported_clone.clone();
+                async move {
+                    let query = payload.get("query").and_then(Value::as_str).unwrap_or("");
+                    let vars = payload.get("variables").cloned().unwrap_or(Value::Null);
+
+                    if query.contains("GroupSets") {
+                        return Json(json!({
+                            "data": {
+                                "phaseGroup": {
+                                    "sets": {
+                                        "pageInfo": { "totalPages": 1 },
+                                        "nodes": [{
+                                            "id": "set-2xko-duo",
+                                            "fullRoundText": "Winners Final",
+                                            "round": 3,
+                                            "state": 2,
+                                            "slots": [
+                                                {
+                                                    "entrant": {
+                                                        "id": "ent-duo",
+                                                        "participants": [
+                                                            { "id": "p1", "gamerTag": "Eipols", "prefix": "MEIGA" },
+                                                            { "id": "p2", "gamerTag": "Pandipipas", "prefix": "MEIGA" }
+                                                        ]
+                                                    },
+                                                    "standing": { "stats": { "score": { "value": 2 } } }
+                                                },
+                                                {
+                                                    "entrant": {
+                                                        "id": "ent-solo",
+                                                        "participants": [
+                                                            { "id": "p3", "gamerTag": "Skarr", "prefix": "MEIGA" }
+                                                        ]
+                                                    },
+                                                    "standing": { "stats": { "score": { "value": 1 } } }
+                                                }
+                                            ]
+                                        }]
+                                    }
+                                }
+                            }
+                        }));
+                    }
+
+                    if query.contains("GetSetForReport") {
+                        return Json(json!({
+                            "data": {
+                                "set": {
+                                    "slots": [
+                                        { "entrant": { "id": "ent-duo", "participants": [{ "id": "p1" }, { "id": "p2" }] } },
+                                        { "entrant": { "id": "ent-solo", "participants": [{ "id": "p3" }] } }
+                                    ]
+                                }
+                            }
+                        }));
+                    }
+
+                    if query.contains("ReportSet") {
+                        reported.lock().push(vars);
+                        return Json(json!({ "data": { "reportBracketSet": { "id": "set-2xko-duo", "state": 3 } } }));
+                    }
+
+                    Json(json!({ "data": {} }))
+                }
+            }),
+        );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, mock_app).await;
+        });
+
+        let temp_dir =
+            std::env::temp_dir().join(format!("scoreko_startgg_duo_{}", std::process::id()));
+        let bundle_config = Arc::new(BundleConfig::default());
+        let replicants = Arc::new(ReplicantStore::new(temp_dir.clone(), &bundle_config).unwrap());
+        let token_store = Arc::new(TokenStore::new(
+            replicants.clone(),
+            temp_dir.join("key.txt"),
+        ));
+        let oauth_server = Arc::new(OAuthServer::default_startgg(9095));
+        let api_client = StartggApiClient::new().with_endpoint(format!("http://{}/gql", addr));
+        let service = StartggService::new(replicants, bundle_config, token_store, oauth_server)
+            .with_api_client(api_client);
+
+        let sets = service.fetch_sets("pg-2xko", "tok").await.unwrap();
+        assert_eq!(sets.len(), 1);
+        let p1 = sets[0].player1.as_ref().unwrap();
+        assert_eq!(p1.gamertag, "Eipols");
+        assert_eq!(p1.partner.as_ref().unwrap().gamertag, "Pandipipas");
+        assert!(sets[0].player2.as_ref().unwrap().partner.is_none());
+
+        service
+            .report_set("set-2xko-duo", "p1", "2-1", false, "tok")
+            .await
+            .unwrap();
+        service
+            .report_set("set-2xko-duo", "p2", "2-1", false, "tok")
+            .await
+            .unwrap();
+        service
+            .report_set("set-2xko-duo", "p3", "0-0", true, "tok")
+            .await
+            .unwrap();
+
+        let calls = reported_vars.lock();
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[0]["winnerId"], json!("ent-duo"));
+        assert_eq!(
+            calls[0]["gameData"],
+            json!([
+                { "winnerId": "ent-duo", "gameNum": 1 },
+                { "winnerId": "ent-duo", "gameNum": 2 },
+                { "winnerId": "ent-solo", "gameNum": 3 },
+            ])
+        );
+        assert_eq!(calls[1]["winnerId"], json!("ent-duo"));
+        assert_eq!(calls[2]["winnerId"], json!("ent-solo"));
+        assert_eq!(calls[2]["isDQ"], json!(true));
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
     async fn fetch_event_history_snapshot_fetches_past_350_sets_with_bounded_concurrency() {
         let in_flight = Arc::new(AtomicUsize::new(0));
         let max_in_flight = Arc::new(AtomicUsize::new(0));

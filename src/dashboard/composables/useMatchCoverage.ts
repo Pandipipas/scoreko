@@ -68,41 +68,41 @@ export function isPlayer1OnLeft(
 ): boolean {
   const { leftPlayerId, rightPlayerId, leftNameOverride, rightNameOverride } = scoreboard;
 
-  if (match.player1 && match.player1.id === rightPlayerId) return false;
-  if (match.player2 && match.player2.id === leftPlayerId) return false;
-  if (match.player1 && match.player1.id === leftPlayerId) return true;
-  if (match.player2 && match.player2.id === rightPlayerId) return true;
-
-  const matchesLocalSlot = (bracketPlayer: BracketPlayer | null, localId: string): boolean => {
-    if (!bracketPlayer || !localId) return false;
-    const record = players[localId];
-    if (!record) return false;
-    if (provider === 'startgg' && record.startggId && record.startggId === bracketPlayer.id) {
-      return true;
-    }
-    if (provider === 'challonge' && record.challongeId && record.challongeId === bracketPlayer.id) {
-      return true;
-    }
-    return (
-      Boolean(bracketPlayer.gamertag) &&
-      record.gamertag.trim().toLowerCase() === bracketPlayer.gamertag.trim().toLowerCase()
-    );
+  const matchesBracketSide = (
+    bracketPlayer: BracketPlayer | null,
+    localId: string,
+    overrideName: string,
+  ): boolean => {
+    if (!bracketPlayer) return false;
+    const entries = bracketPlayer.partner
+      ? [bracketPlayer, bracketPlayer.partner]
+      : [bracketPlayer];
+    return entries.some((entry) => {
+      if (localId && entry.id === localId) return true;
+      const record = localId ? players[localId] : undefined;
+      if (record) {
+        if (provider === 'startgg' && record.startggId && record.startggId === entry.id) {
+          return true;
+        }
+        if (provider === 'challonge' && record.challongeId && record.challongeId === entry.id) {
+          return true;
+        }
+        if (
+          entry.gamertag &&
+          record.gamertag.trim().toLowerCase() === entry.gamertag.trim().toLowerCase()
+        ) {
+          return true;
+        }
+      }
+      const display = (overrideName || record?.gamertag || '').trim().toLowerCase();
+      return Boolean(entry.gamertag && display && display === entry.gamertag.trim().toLowerCase());
+    });
   };
 
-  if (matchesLocalSlot(match.player1, rightPlayerId)) return false;
-  if (matchesLocalSlot(match.player2, leftPlayerId)) return false;
-  if (matchesLocalSlot(match.player1, leftPlayerId)) return true;
-  if (matchesLocalSlot(match.player2, rightPlayerId)) return true;
-
-  const rightName = (rightNameOverride || players[rightPlayerId]?.gamertag || '')
-    .trim()
-    .toLowerCase();
-  const leftName = (leftNameOverride || players[leftPlayerId]?.gamertag || '').trim().toLowerCase();
-  const p1Tag = (match.player1?.gamertag || '').trim().toLowerCase();
-  const p2Tag = (match.player2?.gamertag || '').trim().toLowerCase();
-
-  if (p1Tag && rightName && rightName === p1Tag) return false;
-  if (p2Tag && leftName && leftName === p2Tag) return false;
+  if (matchesBracketSide(match.player1, rightPlayerId, rightNameOverride)) return false;
+  if (matchesBracketSide(match.player2, leftPlayerId, leftNameOverride)) return false;
+  if (matchesBracketSide(match.player1, leftPlayerId, leftNameOverride)) return true;
+  if (matchesBracketSide(match.player2, rightPlayerId, rightNameOverride)) return true;
 
   return true;
 }
