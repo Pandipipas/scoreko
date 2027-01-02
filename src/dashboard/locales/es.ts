@@ -516,51 +516,16 @@ export default {
   settingsChallongeUsePersonalApiV1: 'Usar clave personal',
   settingsComingSoon: 'Próximamente',
   settingsDisconnect: 'Desconectar',
-  settingsCapabilityTitle: 'Funciones disponibles',
-  settingsCapTournaments: 'Consultar torneos propios/recientes o pegar URL',
-  settingsCapMultiEvent: 'Navegación multi-evento, fases y pools',
-  settingsCapImportPlayers: 'Importar y sincronizar jugadores a la base local',
-  settingsCapTrackBracket: 'Seguimiento en tiempo real del bracket y auto-sync',
-  settingsCapReportMatches: 'Reportar marcadores, ganadores y descalificaciones (DQ)',
-  settingsCapMatchStates: 'Marcar partidas en curso y reiniciar / reabrir sets',
-  settingsCapCallMatch: 'Llamar partidas para avisar a jugadores (Call Match)',
-  settingsCapStations: 'Crear, eliminar y asignar estaciones del torneo',
-  settingsCapStreamQueue: 'Cola de stream en directo y asignar partidas a streams',
-  settingsCapStandings: 'Clasificaciones finales, ranking en directo y podio',
-  settingsCapCreateTournament: 'Crear, editar y eliminar torneos desde Scoreko',
-  settingsCapManageLifecycle: 'Ciclo de vida del torneo (Iniciar, Finalizar y Reiniciar)',
-  settingsCapSeeding: 'Ver y editar / reordenar seeds del bracket',
-  settingsCapManageParticipants: 'Añadir, añadir en lote, editar, vaciar y eliminar participantes',
-  settingsCapCheckIn: 'Gestión de check-in (individual y procesar o cancelar)',
   settingsStartggTagline: 'Torneos multi-evento, phase seeding y colas de stream en directo',
   settingsChallongeTagline: 'Creación completa de torneos, participantes, check-in y ciclo de vida',
   settingsNotConnected: 'Sin conectar',
   settingsOpenHubBtn: 'Abrir Tournament Hub',
-  settingsCapMatrixTitle: 'Comparativa de plataformas',
-  settingsCapMatrixSubtitle: 'Qué permite hacer cada plataforma desde Scoreko',
-  settingsCapGroupTournaments: 'Torneos y Brackets',
-  settingsCapGroupParticipants: 'Participantes y Seeds',
-  settingsCapGroupMatches: 'Partidas y Directo',
-  settingsCapNoteChallongeSingleBracket:
-    'Challonge usa un único bracket por torneo (sin jerarquía de múltiples eventos/pools).',
-  settingsCapNoteStartggNoCreate:
-    'La API pública GraphQL de start.gg no permite crear, editar ni eliminar torneos.',
-  settingsCapNoteStartggNoLifecycle:
-    'Iniciar, finalizar o reiniciar un evento completo solo se puede hacer en la web de start.gg.',
-  settingsCapNoteStartggPhaseSeeding:
-    'Permite ver y reordenar el seeding de cada fase directamente con updatePhaseSeeding.',
-  settingsCapNoteChallongeSeeding:
-    'Permite editar seeds uno a uno directamente y aleatorizarlos en un clic.',
-  settingsCapNoteStartggNoRoster:
-    'Las inscripciones y altas/bajas de jugadores solo se gestionan desde la web de start.gg.',
-  settingsCapNoteStartggNoCheckIn:
-    'El check-in en start.gg lo gestionan los jugadores desde la web y la API no permite administrarlo.',
-  settingsCapNoteChallongeNoCall:
-    "Challonge solo tiene el estado 'En curso' (underway), sin estado de llamada (called).",
-  settingsCapNoteChallongeStations:
-    'Usa las estaciones de la API v2.1 de Challonge, con URL de stream opcional por estación.',
-  settingsCapNoteChallongeNoStreamQueue:
-    'Challonge no ofrece una API de cola de stream multicanal como start.gg.',
+  quickGuidePlatformsTitle: 'start.gg vs Challonge',
+  quickGuidePlatformsShared: 'Bracket en directo, reportes, estaciones y seeding',
+  quickGuidePlatformsMultiEvent: 'Multi-evento, fases y pools',
+  quickGuidePlatformsStreamQueue: 'Cola de Stream y Call Match',
+  quickGuidePlatformsManage: 'Crear, editar y gestionar ciclo de vida',
+  quickGuidePlatformsRoster: 'Añadir/quitar participantes y check-in',
   settingsLanguageHint: 'Elige el idioma del dashboard.',
   settingsLanguageLabel: 'Idioma',
 
@@ -647,8 +612,6 @@ export default {
   settingsDisconnectConfirmTitle: '¿Desconectar {provider}?',
   settingsDisconnectConfirmMsg:
     'Se eliminarán las credenciales guardadas de {provider} en Scoreko. Podrás volver a conectar tu cuenta cuando quieras.',
-  settingsCapMatrixToggleShow: 'Ver comparativa',
-  settingsCapMatrixToggleHide: 'Ocultar comparativa',
   settingsShortcutsRegisteredSummary: '{registered}/{total} activos',
   settingsShortcutConflictWith: 'Conflicto con: {actions}',
   settingsMinutesSuffix: 'min',
