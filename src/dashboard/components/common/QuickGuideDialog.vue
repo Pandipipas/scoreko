@@ -26,6 +26,14 @@ const actionRows = computed<{ action: ShortcutAction; label: string }[]>(() => [
   { action: 'openReport', label: t('settingsShortcutOpenReportLabel') },
 ]);
 
+const platformRows = [
+  { key: 'quickGuidePlatformsShared', startgg: true, challonge: true },
+  { key: 'quickGuidePlatformsMultiEvent', startgg: true, challonge: false },
+  { key: 'quickGuidePlatformsStreamQueue', startgg: true, challonge: false },
+  { key: 'quickGuidePlatformsManage', startgg: false, challonge: true },
+  { key: 'quickGuidePlatformsRoster', startgg: false, challonge: true },
+] as const;
+
 const replayInteractiveTour = () => {
   ux.quickGuideOpen.value = false;
   ux.startTourForRoute(route.path, () => router.push('/'));
@@ -151,6 +159,31 @@ const openShortcutSettings = () => {
             <QIcon name="auto_awesome" color="primary" size="18px" class="q-mt-xs" />
             <div class="text-body2 text-grey-3">
               {{ t(`quickGuideTip${tipNum}`) }}
+            </div>
+          </div>
+
+          <div class="guide-step-box guide-platforms">
+            <div class="guide-platforms__head">
+              <span class="text-caption text-weight-bold text-grey-3">
+                {{ t('quickGuidePlatformsTitle') }}
+              </span>
+              <span class="guide-platforms__col">start.gg</span>
+              <span class="guide-platforms__col">Challonge</span>
+            </div>
+            <div v-for="row in platformRows" :key="row.key" class="guide-platforms__row">
+              <span class="text-caption text-grey-4">{{ t(row.key) }}</span>
+              <QIcon
+                :name="row.startgg ? 'check' : 'remove'"
+                :color="row.startgg ? 'positive' : 'grey-7'"
+                size="15px"
+                class="guide-platforms__col"
+              />
+              <QIcon
+                :name="row.challonge ? 'check' : 'remove'"
+                :color="row.challonge ? 'positive' : 'grey-7'"
+                size="15px"
+                class="guide-platforms__col"
+              />
             </div>
           </div>
         </div>
@@ -283,6 +316,33 @@ const openShortcutSettings = () => {
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
   padding: 12px 14px;
+}
+
+.guide-platforms {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.guide-platforms__head,
+.guide-platforms__row {
+  display: grid;
+  grid-template-columns: 1fr 68px 68px;
+  align-items: center;
+  gap: 8px;
+}
+
+.guide-platforms__head {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.guide-platforms__col {
+  justify-self: center;
+  text-align: center;
 }
 
 .guide-step-num {

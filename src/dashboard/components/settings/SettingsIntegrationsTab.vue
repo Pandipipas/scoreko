@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { getCapabilitySections } from '@/shared/settings';
 import { useConfirmDialog } from '../../composables/useConfirmDialog';
 import { useDashboardUi } from '../../composables/useDashboardUi';
 import { useProviderIntegrations } from '../../composables/useIntegration';
@@ -112,14 +111,6 @@ const openTournamentHub = () => {
   ux.closeSettings();
   void router.push('/tournament');
 };
-
-const showCapabilityMatrix = ref(false);
-
-const toggleCapabilityMatrix = () => {
-  showCapabilityMatrix.value = !showCapabilityMatrix.value;
-};
-
-const capabilitySections = getCapabilitySections();
 </script>
 
 <template>
@@ -414,118 +405,6 @@ const capabilitySections = getCapabilitySections();
       </div>
     </div>
 
-    <div class="desk-section-card settings-card dashboard-stagger-3">
-      <div class="cap-matrix-card__header">
-        <div class="cursor-pointer cap-matrix-card__title" @click="toggleCapabilityMatrix">
-          <div class="text-subtitle1 text-weight-bold">
-            {{ t('settingsCapMatrixTitle') }}
-          </div>
-          <div class="text-caption text-grey-5">
-            {{ t('settingsCapMatrixSubtitle') }}
-          </div>
-        </div>
-
-        <div class="cap-matrix-card__controls">
-          <QBtn
-            flat
-            dense
-            no-caps
-            size="sm"
-            color="grey-4"
-            :icon-right="showCapabilityMatrix ? 'expand_less' : 'expand_more'"
-            :label="
-              showCapabilityMatrix
-                ? t('settingsCapMatrixToggleHide')
-                : t('settingsCapMatrixToggleShow')
-            "
-            @click="toggleCapabilityMatrix"
-          />
-        </div>
-      </div>
-
-      <QSlideTransition>
-        <div v-if="showCapabilityMatrix">
-          <QSeparator />
-
-          <div class="cap-matrix">
-            <div class="cap-matrix__header">
-              <div
-                class="cap-matrix__feature text-caption text-uppercase text-grey-5 text-weight-bold"
-              >
-                {{ t('settingsCapabilityTitle') }}
-              </div>
-              <div class="cap-matrix__platform">
-                <img src="../../assets/startgg.svg" alt="start.gg" class="cap-matrix__logo" />
-                <span class="text-caption text-weight-bold">start.gg</span>
-              </div>
-              <div class="cap-matrix__platform">
-                <img src="../../assets/challonge.ico" alt="Challonge" class="cap-matrix__logo" />
-                <span class="text-caption text-weight-bold">Challonge</span>
-              </div>
-            </div>
-
-            <template v-for="section in capabilitySections" :key="section.key">
-              <div class="cap-matrix__group row items-center q-gutter-x-xs">
-                <QIcon :name="section.icon" size="15px" color="primary" />
-                <span class="text-caption text-weight-bold text-uppercase text-grey-4">
-                  {{ t(section.titleKey) }}
-                </span>
-              </div>
-
-              <div
-                v-for="cap in section.items"
-                :key="cap.key"
-                class="cap-matrix__row"
-                :class="{ 'cap-matrix__row--diff': cap.startgg !== cap.challonge }"
-              >
-                <div class="cap-matrix__feature text-body2">
-                  {{ t(cap.labelKey) }}
-                </div>
-
-                <div class="cap-matrix__platform">
-                  <QIcon
-                    :name="cap.startgg ? 'check_circle' : 'remove_circle_outline'"
-                    :color="cap.startgg ? 'positive' : 'grey-7'"
-                    size="19px"
-                  />
-                  <QIcon
-                    v-if="cap.startggNoteKey"
-                    name="info_outline"
-                    size="14px"
-                    color="grey-5"
-                    class="q-ml-xs cursor-pointer"
-                  >
-                    <QTooltip class="glass-tooltip">
-                      {{ t(cap.startggNoteKey) }}
-                    </QTooltip>
-                  </QIcon>
-                </div>
-
-                <div class="cap-matrix__platform">
-                  <QIcon
-                    :name="cap.challonge ? 'check_circle' : 'remove_circle_outline'"
-                    :color="cap.challonge ? 'positive' : 'grey-7'"
-                    size="19px"
-                  />
-                  <QIcon
-                    v-if="cap.challongeNoteKey"
-                    name="info_outline"
-                    size="14px"
-                    color="grey-5"
-                    class="q-ml-xs cursor-pointer"
-                  >
-                    <QTooltip class="glass-tooltip">
-                      {{ t(cap.challongeNoteKey) }}
-                    </QTooltip>
-                  </QIcon>
-                </div>
-              </div>
-            </template>
-          </div>
-        </div>
-      </QSlideTransition>
-    </div>
-
     <ManualTokenDialog
       v-model="manualDialogOpen"
       :provider="manualDialogProvider"
@@ -614,27 +493,6 @@ const capabilitySections = getCapabilitySections();
   cursor: not-allowed;
 }
 
-.cap-matrix-card__header {
-  padding: 12px 16px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.cap-matrix-card__title {
-  flex: 1;
-  min-width: 200px;
-}
-
-.cap-matrix-card__controls {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
 @media (max-width: 1023px) {
   .integrations-cards-grid {
     grid-template-columns: 1fr;
@@ -695,69 +553,5 @@ const capabilitySections = getCapabilitySections();
   border: 1px solid rgba(244, 67, 54, 0.32);
   color: #fca5a5;
   line-height: 1.35;
-}
-
-.cap-matrix {
-  display: flex;
-  flex-direction: column;
-}
-
-.cap-matrix__header,
-.cap-matrix__row {
-  display: grid;
-  grid-template-columns: minmax(200px, 1fr) 128px 128px;
-  align-items: center;
-  padding: 10px 16px;
-  gap: 8px;
-}
-
-.cap-matrix__header {
-  background: rgba(255, 255, 255, 0.02);
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.cap-matrix__group {
-  padding: 8px 16px;
-  background: var(--bg-subtle);
-  border-bottom: 1px solid var(--border-subtle);
-  letter-spacing: 0.04em;
-}
-
-.cap-matrix__row {
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-  transition: background-color 0.15s ease;
-}
-
-.cap-matrix__row:last-child {
-  border-bottom: none;
-}
-
-.cap-matrix__row:hover {
-  background: rgba(255, 255, 255, 0.03);
-}
-
-.cap-matrix__row--diff {
-  background: rgba(230, 107, 60, 0.04);
-}
-
-.cap-matrix__platform {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-}
-
-.cap-matrix__logo {
-  width: 16px;
-  height: 16px;
-  object-fit: contain;
-}
-
-@media (max-width: 600px) {
-  .cap-matrix__header,
-  .cap-matrix__row {
-    grid-template-columns: 1fr 84px 84px;
-    padding: 8px 12px;
-  }
 }
 </style>
