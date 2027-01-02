@@ -508,51 +508,16 @@ export default {
   settingsChallongeUsePersonalApiV1: 'Use personal key',
   settingsComingSoon: 'Coming soon',
   settingsDisconnect: 'Disconnect',
-  settingsCapabilityTitle: 'Available Features',
-  settingsCapTournaments: 'Browse recent & admin tournaments or paste URL',
-  settingsCapMultiEvent: 'Multi-event, phases & pools navigation',
-  settingsCapImportPlayers: 'Import & sync attendees into players database',
-  settingsCapTrackBracket: 'Real-time bracket & match tracking with auto-sync',
-  settingsCapReportMatches: 'Report match scores, winners & DQs',
-  settingsCapMatchStates: 'Mark matches in progress & reset / reopen sets',
-  settingsCapCallMatch: 'Call matches to notify players (Call Match)',
-  settingsCapStations: 'Create, delete & assign physical tournament stations',
-  settingsCapStreamQueue: 'Live Stream Queue & assign matches to streams',
-  settingsCapStandings: 'Final standings, live rankings & podium',
-  settingsCapCreateTournament: 'Create, edit & delete tournaments from Scoreko',
-  settingsCapManageLifecycle: 'Tournament lifecycle (Start, Finalize & Reset)',
-  settingsCapSeeding: 'View & edit / reorder bracket seeding',
-  settingsCapManageParticipants: 'Add, bulk-add, edit, clear & remove participants',
-  settingsCapCheckIn: 'Participant check-in & process / abort check-in',
   settingsStartggTagline: 'Multi-event brackets, phase seeding & live stream queues',
   settingsChallongeTagline: 'Full tournament creation, roster, check-in & lifecycle control',
   settingsNotConnected: 'Not connected',
   settingsOpenHubBtn: 'Open Tournament Hub',
-  settingsCapMatrixTitle: 'Platform Comparison',
-  settingsCapMatrixSubtitle: 'What each platform supports in Scoreko',
-  settingsCapGroupTournaments: 'Tournaments & Brackets',
-  settingsCapGroupParticipants: 'Participants & Seeding',
-  settingsCapGroupMatches: 'Live Matches & Broadcast',
-  settingsCapNoteChallongeSingleBracket:
-    'Challonge tournaments have a single bracket per tournament (no nested events/pools hierarchy).',
-  settingsCapNoteStartggNoCreate:
-    "start.gg's public GraphQL API does not expose tournament creation, editing, or deletion.",
-  settingsCapNoteStartggNoLifecycle:
-    "Starting, finalizing, or resetting an entire event is only available in start.gg's web admin panel.",
-  settingsCapNoteStartggPhaseSeeding:
-    'Supports viewing and reordering Phase Seeding directly via updatePhaseSeeding.',
-  settingsCapNoteChallongeSeeding:
-    'Supports editing individual seeds inline and one-click seed randomization.',
-  settingsCapNoteStartggNoRoster:
-    'Registration and attendee additions/removals are managed only on start.gg web.',
-  settingsCapNoteStartggNoCheckIn:
-    'start.gg check-in is self-service on the web and cannot be managed via the API.',
-  settingsCapNoteChallongeNoCall:
-    'Challonge only supports Underway (in-progress) match state, without a separate Called state.',
-  settingsCapNoteChallongeStations:
-    'Supports Challonge API v2.1 stations including optional per-station stream URLs.',
-  settingsCapNoteChallongeNoStreamQueue:
-    'Challonge does not provide a multi-channel stream queue API like start.gg.',
+  quickGuidePlatformsTitle: 'start.gg vs Challonge',
+  quickGuidePlatformsShared: 'Live bracket, score reporting, stations & seeding',
+  quickGuidePlatformsMultiEvent: 'Multi-event, phases & pools',
+  quickGuidePlatformsStreamQueue: 'Stream Queue & Call Match',
+  quickGuidePlatformsManage: 'Create, edit & manage tournament lifecycle',
+  quickGuidePlatformsRoster: 'Add/remove participants & check-in',
   settingsLanguageHint: 'Choose the dashboard language.',
   settingsLanguageLabel: 'Language',
 
@@ -638,8 +603,6 @@ export default {
   settingsDisconnectConfirmTitle: 'Disconnect {provider}?',
   settingsDisconnectConfirmMsg:
     'This will remove your saved {provider} credentials from Scoreko. You can reconnect at any time.',
-  settingsCapMatrixToggleShow: 'Show comparison',
-  settingsCapMatrixToggleHide: 'Hide comparison',
   settingsShortcutsRegisteredSummary: '{registered}/{total} active',
   settingsShortcutConflictWith: 'Conflicts with: {actions}',
   settingsMinutesSuffix: 'min',
