@@ -27,6 +27,13 @@ export const scoreboardSkins: readonly OverlaySkinMeta[] = [
         author: 'Scoreko',
         description: 'Scoreko scoreboard tailored for Street Fighter 6 top HUD alignment',
       },
+      {
+        id: 'scoreko-2xko',
+        slug: '2xko',
+        name: '2XKO',
+        author: 'Scoreko',
+        description: 'Scoreko scoreboard tailored for 2XKO top HUD alignment and duo teams',
+      },
     ],
   },
 ];
